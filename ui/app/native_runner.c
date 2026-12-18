@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 static int32_t kb_ui_last_exit = 0;
 
@@ -63,6 +64,32 @@ MOONBIT_FFI_EXPORT moonbit_bytes_t kb_ui_resolve_cli(void) {
       free(w);
       if (ok) {
         return bytes_from_utf8(env, strlen(env));
+      }
+    }
+  }
+  /* Installed layout: kb.exe sits next to kb-ui.exe. */
+  {
+    wchar_t exe_path[MAX_PATH + 4];
+    DWORD n = GetModuleFileNameW(NULL, exe_path, MAX_PATH + 1);
+    if (n > 0 && n < MAX_PATH + 1) {
+      wchar_t *slash = wcsrchr(exe_path, L'\\');
+      if (slash != NULL) {
+        wchar_t sibling[MAX_PATH + 16];
+        size_t dir_len = (size_t)(slash - exe_path + 1);
+        if (dir_len + 7 < MAX_PATH + 16) {
+          wmemcpy(sibling, exe_path, dir_len);
+          wcscpy(sibling + dir_len, L"kb.exe");
+          if (kb_file_exists_w(sibling)) {
+            int k = WideCharToMultiByte(CP_UTF8, 0, sibling, -1, NULL, 0, NULL, NULL);
+            if (k > 0) {
+              char buf[1024];
+              if (k <= (int)sizeof(buf)) {
+                WideCharToMultiByte(CP_UTF8, 0, sibling, -1, buf, sizeof(buf), NULL, NULL);
+                return bytes_from_utf8(buf, (size_t)(k - 1));
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -272,6 +299,32 @@ MOONBIT_FFI_EXPORT moonbit_bytes_t kb_ui_resolve_cli(void) {
   const char *env = getenv("KB_CLI");
   if (env != NULL && env[0] != '\0' && kb_file_exists(env)) {
     return bytes_from_utf8(env, strlen(env));
+  }
+  /* Installed layout: kb sits next to the UI executable. */
+  {
+    char exe_path[1024];
+    long n = -1;
+#if defined(__APPLE__)
+    extern int _NSGetExecutablePath(char *buf, unsigned int *bufsize);
+    unsigned int cap = sizeof(exe_path);
+    if (_NSGetExecutablePath(exe_path, &cap) == 0) {
+      n = (long)strlen(exe_path);
+    }
+#else
+    n = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);
+#endif
+    if (n > 0 && n < (long)sizeof(exe_path)) {
+      exe_path[n] = '\0';
+      char *slash = strrchr(exe_path, '/');
+      if (slash != NULL) {
+        *slash = '\0';
+        char sibling[1200];
+        snprintf(sibling, sizeof(sibling), "%s/kb", exe_path);
+        if (kb_file_exists(sibling)) {
+          return bytes_from_utf8(sibling, strlen(sibling));
+        }
+      }
+    }
   }
   const char *candidates[] = {
     "../_build/native/release/build/cmd/main/main",

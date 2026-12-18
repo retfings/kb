@@ -4,3 +4,5 @@ target/
 runs/
 *.log
 .env
+packaging/windows/out/
+packaging/windows/*.log

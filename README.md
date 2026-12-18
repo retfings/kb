@@ -265,6 +265,24 @@ UI 另有 2 个测试（`cd ui && moon test app --target native`：C runner 真�
 
 真实 DeepSeek 路径已通过 `doctor --ping` 与一次流式 `run`（`say` + `done`）人工验证；测试套件本身不访问网络、不花费额度。`--capture` 已在本机 Windows 上验证真实抓屏 -> 缩放 -> JPEG（`fake:demo`，不向模型发送）；`--live --yes-live` 用仅含 `done` 的脚本验证了 live 模式与拒绝未确认的启动，没有在自动化测试中注入真实鼠标键盘以免干扰桌面。
 
+## Windows 安装包（MSI）
+
+`packaging/windows/` 提供 WiX Toolset 5 打包脚本，生成 **每用户安装** 的 x64 MSI（无需管理员权限，安装到 `%LOCALAPPDATA%\Programs\kb`）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build-msi.ps1 -Version 0.1.0
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\check-msi.ps1 -Msi packaging\windows\out\kb-0.1.0-x64.msi
+```
+
+产物：`packaging/windows/out/kb-0.1.0-x64.msi`（约 9 MB）。
+
+- 安装内容：`kb.exe`（CLI）、`kb-ui.exe`（MoUI + Skia 面板）、`icudtl.dat`、`assets/`（logo 与 `kb.ico`）、`LICENSE.txt`、`README.md`、`UI-README.md`
+- 安装行为：写入 `%LOCALAPPDATA%\Programs\kb`，创建开始菜单快捷方式 **kb (Klein Bottle)**（带 Klein Bottle 图标），并把安装目录追加到当前用户 `PATH`（新终端可直接运行 `kb`）；控制面板/应用列表显示 `kb (Klein Bottle)` 和产品图标
+- 界面安装向导：WiX `WixUI_Minimal`（欢迎、MIT 许可、进度、完成页）；重复安装新版本会触发 MajorUpgrade
+- MSI **未做代码签名**（没有签名证书）；SmartScreen 可能提示未知发布者
+- 卸载：设置 > 应用 > 已安装的应用 > `kb (Klein Bottle)`，或 `msiexec /x kb-0.1.0-x64.msi`
+- 已验证：`msiexec /i` 静默安装成功；从其他工作目录启动已安装的 `kb-ui.exe` 能自动找到同目录 `kb.exe` 并成功运行 `fake:demo`；开始菜单快捷方式与用户 `PATH` 生效；`msiexec /x` 卸载后文件、快捷方式、PATH 均清理干净
+
 ## 许可与致谢
 
 MIT。逻辑大量移植自 [Freefall](https://github.com/walidboulanouar/freefall)（Copyright (c) 2026 Freefall contributors），保留其 MIT 许可证声明，见 [LICENSE](LICENSE)。
