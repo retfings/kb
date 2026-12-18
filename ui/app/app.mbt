@@ -45,6 +45,12 @@ extern "C" fn settings_load_ffi() -> Bytes = "kb_ui_settings_load"
 extern "C" fn settings_save_ffi(state : Bytes, tray_mode : Bytes) -> Int32 = "kb_ui_settings_save"
 
 ///|
+extern "C" fn autostart_get_ffi() -> Int32 = "kb_ui_autostart_get"
+
+///|
+extern "C" fn autostart_set_ffi(enable : Int32) -> Int32 = "kb_ui_autostart_set"
+
+///|
 /// Skydive-style logo states. `SearchError` is the "Can't find Search" state.
 pub(all) enum KbState {
   Idle
@@ -145,6 +151,7 @@ pub struct Model {
   refresh_tick : Int32
   state : KbState
   tray_mode : String
+  autostart : Bool
 }
 
 ///|
@@ -159,6 +166,7 @@ pub(all) enum Msg {
   SetState(KbState)
   SetTrayMode(String)
   ToggleTray(Bool)
+  ToggleAutostart(Bool)
 }
 
 ///|
@@ -320,7 +328,7 @@ fn sync_tray(state : KbState, tray_mode : String) -> Unit {
     if rc == 0 {
       tray_status_ref.val = "Tray: active — " +
         state_label(state) +
-        " icon in the notification area (click to open, right-click for Open kb / Exit)"
+        " icon in the notification area. The icon only exists while kb-ui.exe is running: closing the window hides kb to the tray, left-click restores it, right-click -> Exit quits. Turn on Start kb when Windows starts to keep the tray icon after sign-in."
     } else if rc == -2 {
       tray_status_ref.val = "Tray: could not load icon assets/" + rel
     } else if rc == -4 {
@@ -357,6 +365,7 @@ fn with_model(
   refresh_tick? : Int32,
   state? : KbState,
   tray_mode? : String,
+  autostart? : Bool,
 ) -> Model {
   let task = match task {
     Some(v) => v
@@ -394,6 +403,10 @@ fn with_model(
     Some(v) => v
     None => m.tray_mode
   }
+  let autostart = match autostart {
+    Some(v) => v
+    None => m.autostart
+  }
   {
     task,
     kb_path,
@@ -404,6 +417,7 @@ fn with_model(
     refresh_tick,
     state,
     tray_mode,
+    autostart,
   }
 }
 
@@ -426,6 +440,7 @@ pub fn Model::new() -> Model {
     refresh_tick: 0,
     state,
     tray_mode,
+    autostart: autostart_get_ffi() != 0,
   }
 }
 
@@ -543,6 +558,23 @@ pub fn update(model : Model, msg : Msg) -> Model {
       sync_tray(model.state, m)
       save_ui_settings(model.state, m)
       with_model(model, tray_mode=m, last_status="Tray icon: " + m)
+    }
+    ToggleAutostart(v) => {
+      let rc = autostart_set_ffi(if v { 1 } else { 0 })
+      let ok = rc == 0
+      with_model(
+        model,
+        autostart=if ok { v } else { model.autostart },
+        last_status=if ok {
+          if v {
+            "Autostart enabled"
+          } else {
+            "Autostart disabled"
+          }
+        } else {
+          "Autostart could not be changed"
+        },
+      )
     }
   }
 }
@@ -820,7 +852,7 @@ pub fn view(model : Model) -> @moui.View[Msg] {
         tone=@views.BadgeTone::Warning,
       ),
       @views.badge("Platform: " + platform, tone=@views.BadgeTone::Neutral),
-      @views.badge("v0.2.0", tone=@views.BadgeTone::Accent),
+      @views.badge("v0.2.1", tone=@views.BadgeTone::Accent),
     ],
     width=840.0,
     spacing=8.0,
@@ -959,7 +991,7 @@ pub fn view(model : Model) -> @moui.View[Msg] {
         @views.divider(),
         left_title("Small icon settings"),
         left_caption(
-          "The kb icon in the Windows notification area can follow the current state logo or stay on the classic Klein Bottle logo. Left-click it to bring kb to front; right-click for Open kb / Exit.",
+          "The kb icon in the Windows notification area only exists while kb is running. Closing the window now hides kb to the tray instead of quitting, left-click restores the window, and right-click -> Exit quits for real. The tray icon can follow the current state logo or stay on the classic Klein Bottle logo.",
           800.0, true,
         ),
         @views.row(
@@ -981,6 +1013,11 @@ pub fn view(model : Model) -> @moui.View[Msg] {
             ),
           ],
           spacing=10.0,
+        ),
+        @views.checkbox(
+          "Start kb when Windows starts (keep the tray icon after sign-in)",
+          checked=model.autostart,
+          on_change=fn(v) { ToggleAutostart(v) },
         ),
         left_caption(tray_status_ref.val, 800.0, true),
       ],

@@ -11,7 +11,7 @@
   The MSI is not code signed. Requires dotnet (for WiX Toolset 5.0.2).
 #>
 param(
-  [string] $Version = "0.2.0",
+  [string] $Version = "0.2.1",
   [string] $WixVersion = "5.0.2"
 )
 

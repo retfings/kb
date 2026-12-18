@@ -22,6 +22,7 @@ static moonbit_bytes_t kb_bytes_from_utf8(const char *data, size_t len) {
 
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "user32.lib")
+#pragma comment(lib, "advapi32.lib")
 
 #define KB_TRAY_CALLBACK (WM_APP + 0x41)
 #define KB_TRAY_ID 1
@@ -166,13 +167,57 @@ MOONBIT_FFI_EXPORT int32_t kb_ui_settings_save(moonbit_bytes_t state_b, moonbit_
   return 0;
 }
 
+static void kb_show_main_window(void);
+
 static int kb_show_main_for_title(const wchar_t *title) {
   if (title == NULL || title[0] == L'\0') {
     return -1;
   }
-  HWND h = FindWindowW(NULL, title);
+  kb_show_main_window();
+  return 0;
+}
+
+static wchar_t g_main_title[256] = L"kb — Klein Bottle";
+static HWND g_main_hwnd = NULL;
+static WNDPROC g_main_orig_proc = NULL;
+static int g_exit_requested = 0;
+
+static LRESULT CALLBACK kb_main_subclass_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg == WM_CLOSE && !g_exit_requested && g_tray_added) {
+    /* Close button hides kb to the notification area; Exit in the tray menu really exits.
+       When the tray icon is disabled there is no way to restore, so close normally. */
+    ShowWindow(hwnd, SW_HIDE);
+    return 0;
+  }
+  if (msg == WM_DESTROY && g_main_hwnd == hwnd) {
+    g_main_hwnd = NULL;
+  }
+  WNDPROC orig = g_main_orig_proc != NULL ? g_main_orig_proc : DefWindowProcW;
+  return CallWindowProcW(orig, hwnd, msg, wp, lp);
+}
+
+static void kb_try_hook_main(void) {
+  if (g_main_hwnd != NULL && IsWindow(g_main_hwnd)) {
+    return;
+  }
+  g_main_hwnd = NULL;
+  g_main_orig_proc = NULL;
+  HWND h = FindWindowW(NULL, g_main_title);
   if (h == NULL) {
-    return -1;
+    return;
+  }
+  g_main_hwnd = h;
+  g_main_orig_proc = (WNDPROC)SetWindowLongPtrW(h, GWLP_WNDPROC, (LONG_PTR)kb_main_subclass_proc);
+}
+
+static void kb_show_main_window(void) {
+  kb_try_hook_main();
+  HWND h = g_main_hwnd;
+  if (h == NULL || !IsWindow(h)) {
+    h = FindWindowW(NULL, g_main_title);
+  }
+  if (h == NULL) {
+    return;
   }
   if (IsIconic(h)) {
     ShowWindow(h, SW_RESTORE);
@@ -180,12 +225,13 @@ static int kb_show_main_for_title(const wchar_t *title) {
     ShowWindow(h, SW_SHOW);
   }
   SetForegroundWindow(h);
-  return 0;
 }
 
-static wchar_t g_main_title[256] = L"kb — Klein Bottle";
-
 static LRESULT CALLBACK kb_tray_proc2(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg == WM_TIMER) {
+    kb_try_hook_main();
+    return 0;
+  }
   if (g_taskbar_created != 0 && msg == g_taskbar_created) {
     if (g_tray_added) {
       Shell_NotifyIconW(NIM_ADD, &g_nid);
@@ -221,11 +267,15 @@ static LRESULT CALLBACK kb_tray_proc2(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
       PostMessageW(hwnd, WM_NULL, 0, 0);
       DestroyMenu(menu);
       if (cmd == 1) {
-        kb_show_main_for_title(g_main_title);
+        kb_show_main_window();
       } else if (cmd == 2) {
-        HWND main_hwnd = FindWindowW(NULL, g_main_title);
+        g_exit_requested = 1;
+        kb_try_hook_main();
+        HWND main_hwnd = g_main_hwnd != NULL ? g_main_hwnd : FindWindowW(NULL, g_main_title);
         if (main_hwnd != NULL) {
           PostMessageW(main_hwnd, WM_CLOSE, 0, 0);
+        } else {
+          PostQuitMessage(0);
         }
       }
       return 0;
@@ -269,6 +319,8 @@ static int kb_tray_ensure_window(void) {
   g_nid.uID = KB_TRAY_ID;
   g_nid.uCallbackMessage = KB_TRAY_CALLBACK;
   g_nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+  SetTimer(g_tray_hwnd, 1, 300, NULL);
+  kb_try_hook_main();
   return 0;
 }
 
@@ -309,7 +361,7 @@ MOONBIT_FFI_EXPORT int32_t kb_tray_update(moonbit_bytes_t icon_path_b, moonbit_b
       return -2;
     }
   } else {
-    new_icon = LoadIconW(NULL, IDI_APPLICATION);
+    new_icon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
     new_owned = 0;
     if (new_icon == NULL) {
       return -3;
@@ -352,7 +404,11 @@ MOONBIT_FFI_EXPORT int32_t kb_tray_hide(void) {
 }
 
 MOONBIT_FFI_EXPORT int32_t kb_tray_shutdown(void) {
+  g_exit_requested = 0;
+  g_main_hwnd = NULL;
+  g_main_orig_proc = NULL;
   if (g_tray_hwnd != NULL) {
+    KillTimer(g_tray_hwnd, 1);
     if (g_tray_added) {
       Shell_NotifyIconW(NIM_DELETE, &g_nid);
       g_tray_added = 0;
@@ -366,6 +422,44 @@ MOONBIT_FFI_EXPORT int32_t kb_tray_shutdown(void) {
   g_tray_icon = NULL;
   g_tray_icon_owned = 0;
   return 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t kb_ui_autostart_get(void) {
+  HKEY key;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) {
+    return 0;
+  }
+  wchar_t buf[1024];
+  DWORD size = sizeof(buf);
+  DWORD type = 0;
+  LONG rc = RegQueryValueExW(key, L"kb", NULL, &type, (LPBYTE)buf, &size);
+  RegCloseKey(key);
+  return rc == ERROR_SUCCESS ? 1 : 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t kb_ui_autostart_set(int32_t enable) {
+  HKEY key;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_SET_VALUE, &key) != ERROR_SUCCESS) {
+    return -1;
+  }
+  LONG rc;
+  if (enable) {
+    wchar_t exe[MAX_PATH + 4];
+    if (GetModuleFileNameW(NULL, exe, MAX_PATH + 1) == 0) {
+      RegCloseKey(key);
+      return -1;
+    }
+    wchar_t value[MAX_PATH + 8];
+    swprintf(value, MAX_PATH + 8, L"\"%ls\"", exe);
+    rc = RegSetValueExW(key, L"kb", 0, REG_SZ, (const BYTE *)value, (DWORD)((wcslen(value) + 1) * sizeof(wchar_t)));
+  } else {
+    rc = RegDeleteValueW(key, L"kb");
+    if (rc == ERROR_FILE_NOT_FOUND) {
+      rc = ERROR_SUCCESS;
+    }
+  }
+  RegCloseKey(key);
+  return rc == ERROR_SUCCESS ? 0 : -1;
 }
 
 #else
@@ -479,6 +573,16 @@ MOONBIT_FFI_EXPORT int32_t kb_tray_hide(void) {
 
 MOONBIT_FFI_EXPORT int32_t kb_tray_shutdown(void) {
   return 0;
+}
+
+
+MOONBIT_FFI_EXPORT int32_t kb_ui_autostart_get(void) {
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t kb_ui_autostart_set(int32_t enable) {
+  (void)enable;
+  return -1;
 }
 
 #endif

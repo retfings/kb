@@ -47,6 +47,17 @@
       <RegistryValue Root="HKCU" Key="Software\kb" Name="PathEntry" Type="integer" Value="1" KeyPath="yes" />
     </Component>
 
+    <!-- Clean up the optional "Start kb when Windows starts" entry on uninstall, even when it was added at runtime. -->
+    <CustomAction Id="RemoveKbAutostart"
+                  Directory="SystemFolder"
+                  ExeCommand='reg.exe delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v kb /f'
+                  Execute="deferred"
+                  Impersonate="yes"
+                  Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveKbAutostart" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot; OR UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
     <!-- Start menu shortcut for the MoUI panel. -->
     <StandardDirectory Id="ProgramMenuFolder">
       <Component Id="StartMenuEntry" Guid="C3D4E5F6-A7B8-4C9D-9E0F-1A2B3C4D5E6F">

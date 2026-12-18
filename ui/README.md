@@ -7,7 +7,7 @@
 ## 功能
 
 - **状态 Logo（参考 Skydive）**：Idle / Listening / Thinking / Working / Paused / Can't find Search / Done，界面内 MoUI Canvas 矢量绘制，`assets/states/` 同时提供 PNG/ICO/SVG；点击 `Use` 可预览/设为当前状态并同步托盘图标
-- **Windows 系统托盘小图标**：`native_tray.c` 用 `Shell_NotifyIconW` 创建，可设置跟随状态 / 经典 logo / 隐藏；左键唤起窗口，右键菜单 Open kb / Exit；设置持久化到 `%LOCALAPPDATA%\kb\ui-settings.txt`
+- **Windows 系统托盘小图标**：`native_tray.c` 用 `Shell_NotifyIconW` 创建，可设置跟随状态 / 经典 logo / 隐藏；左键唤起窗口，右键菜单 Open kb / Exit；关闭窗口默认隐藏到托盘继续运行（托盘菜单 Exit 才真正退出，隐藏托盘图标时关闭窗口会正常退出）；可勾选 “Start kb when Windows starts” 写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 实现登录后自动显示托盘图标；设置持久化到 `%LOCALAPPDATA%\kb\ui-settings.txt`
 - 经典 Klein Bottle **logo**（`assets/kb-logo.svg/png`）
 - **Provider 封锁状态**：只启用 DeepSeek 与离线 `fake:demo`，其余 LLM API 全部禁用
 - DeepSeek key 是否设置（只显示 `set / missing`，不显示值）、base URL、平台、runs 目录
