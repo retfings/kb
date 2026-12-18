@@ -1,0 +1,196 @@
+# kb (Klein Bottle)
+
+> 未知没有边界，探索永无止境。
+
+`kb` 是用 [MoonBit](https://docs.moonbitlang.cn/) 重写的 [Freefall](../freefall) 智能体核心。
+它保留了 Freefall 最有辨识度的设计：**一行一条命令、边流式输出边执行、所有动作先过安全门、本地 JSONL 计时日志、instant 命令跳过模型**。
+
+## 最重要的约束：只允许 DeepSeek
+
+为了避免意外产生其他 LLM API 的超额费用，`kb` 在代码层面只保留两个 provider：
+
+| 启用 | 说明 |
+|---|---|
+| `deepseek:<model>` | 默认 `deepseek:deepseek-flash`，使用 `DEEPSEEK_API_KEY`。仅调用 DeepSeek Chat Completions（流式 SSE）。 |
+| `fake:demo` / `fake:<name>` | 完全离线的脚本 provider，不联网、不需要 key。用于演示和测试。 |
+
+**禁用**：OpenAI、Anthropic/Claude、Gemini/Google、OpenRouter、Vercel AI Gateway、ChatGPT/Codex、Ollama、LM Studio、vLLM、OpenAI-compatible、OpenAI Realtime、Gemini Live、Gemini Computer Use，以及所有远程 decider（`openai:*`、`gemini-decision`、`structured:*`、`jev` 等）。
+
+封锁在任何网络请求或遥测写入之前生效：传入被禁用的 `--provider` 或 `--decider` 会直接以退出码 2 结束，并打印明确原因。环境变量 `KB_PROVIDER` / `FREEFALL_PROVIDER` 同样受此限制。`kb doctor` 会展示当前封锁状态。
+
+## 当前实现范围
+
+已实现（均为 MoonBit，除 `moonbitlang/async` 外无第三方依赖）：
+
+- **命令语法**：`move / click / double / drag / scroll / type / press / hold / release / wait / inspect / say / done / note / task / open / point / copy`、别名、项目符号/编号/反引号/代码块/智能引号/函数调用写法 `click(10, 20, right, x2)`。
+- **流式解析**：`LineParser` 在文本流到达时立刻切出完整命令行；`StreamGuard` 去重、乱序重排、重启检测与分歧熔断。
+- **DeepSeek 0–1000 网格**：DeepSeek 使用 `norm1000` 坐标空间，解析时在网格上校验后转换成截图像素并重写命令行。
+- **DeepSeek 流式客户端**：`https://api.deepseek.com/chat/completions`，`stream: true`、`thinking: {"type":"disabled"}`、`temperature: 0.2`、`stream_options.include_usage`；支持图片帧 `image_url`（data URL）；错误信息在输出前擦除 API key 与 `sk-...` 形态 token。
+- **即时命令**：`scroll down 2`、`scroll down a page`、`next tab`、`zoom in`、`press cmd+t`、`click`、`double click`、`right click`、`type hello`、`open Safari`、`open github.com/trending`、`again`、`a little more`、浏览器内 `find / back / forward / reload / new tab`、`undo` 等，不调用模型直接进入同一套安全门与执行器。
+- **安全门**：
+  - 规则拒绝：危险 shell 文本（`rm -rf`、`sudo`、`curl ... | sh`、PowerShell 编码命令等）、关闭检查后启动另一个 agent。
+  - 组合键确认：删除类、退出/关闭类、发送类、Windows 危险系统快捷键。
+  - 风险启发式：多语言高风险词（发送、删除、购买、支付、密码、发布、转账等）、阈值默认 `0.6`、按 Return/Space 或含空格输入时「焦点未知」保底确认。
+  - `--no-confirm` 关闭普通确认，但退出/关闭快捷键仍然确认；`deny` 规则永远生效。
+- **Dry-run 执行器**：把命令翻译成 OS 事件（`mouse_move`、`mouse_down/up`、`scroll`、`key_down/up`、`unicode`、`sleep`）打印出来，**不注入任何输入**。结束时自动释放仍按住的键/鼠标。
+- **多轮循环**：反馈、已确认命令、任务/笔记、held 状态进入下一轮上下文；`done` 结束、仅 `say` 结束为 `asked`、超过 `max-turns` 为 `max_turns`、超时为 `timeout`；可重试的 429/5xx/网络 blip 自动重试一次。
+- **本地计时日志与回放**：每轮/每条命令记录 observation / transport / inference / line / dispatch 等时钟到 `runs/<session>.jsonl`，`kb replay` 打印事件与计时表。
+- **`kb doctor`**：检查 provider 封锁、DeepSeek key 是否设置（只显示变量名，不显示值）、base URL、平台、运行目录；`--ping` 发送一个极小的 DeepSeek 请求验证 key 与网络。
+- **可选截图输入**：`--image FILE` 读取 JPEG/PNG 真实宽高并作为每轮图片附给 DeepSeek（也可用 `KB_IMAGE`）。未提供时使用 `--viewport WxH` 虚拟屏幕（默认 1280×720）。
+
+**尚未移植 / 本构建明确不提供**（与 Freefall 的差距）：
+
+- macOS Swift 应用、Windows/Linux Rust 客户端、屏幕捕获与多显示器、真实鼠标键盘注入。**`--live` 会直接拒绝（退出码 2）**，不会假装执行。
+- 语音输入/STT/TTS、Live 实时语音模式、MCP server、WebSocket brain server（`serve`）、Guide 绘制覆盖层、辅助功能元素表（`#N` 行会按 Freefall 规则被拒绝并提示用坐标）、应用记忆/例程/更新器/模型目录。
+- 远程安全判定模型：仅保留 Freefall 的**离线 local 启发式**，因此也天然满足「不调用其他 LLM API」。
+- 任务列表目前保存在内存中（不落 SQLite）；`runs/` 中的 JSONL 计时日志保持本地。
+
+## 快速开始
+
+安装 MoonBit 工具链（已包含 `moon`），然后：
+
+```powershell
+# 在 PowerShell 中
+$env:DEEPSEEK_API_KEY = "..."
+moon test                      # 28 个测试
+moon build --release           # 产物：_build/native/release/build/cmd/main/main.exe
+moon run src/cmd/main -- version
+```
+
+```bash
+# 在 bash 中
+export DEEPSEEK_API_KEY=...
+moon test
+moon run src/cmd/main -- run --text 'Reply with done "ok" and nothing else.' --max-turns 1 --max-tokens 100
+```
+
+> 注意：不要把 key 写进文件或提交到仓库。`kb` 不会把 key 写入日志或错误信息。
+
+### 离线演示（不花钱、不联网）
+
+```powershell
+moon run src/cmd/main -- run --provider fake:demo --text "hi"
+moon run src/cmd/main -- run --provider fake:scripted --fake-script .\my_script.txt --text "two turns"
+```
+
+脚本文件用单独一行 `---` 分隔多轮回复（最后一轮会重复），支持 UTF-8 BOM。
+
+### 检查环境
+
+```powershell
+moon run src/cmd/main -- doctor
+moon run src/cmd/main -- doctor --ping
+moon run src/cmd/main -- doctor --ping --ping-spec deepseek:deepseek-flash
+```
+
+### 使用 DeepSeek 规划（dry-run）
+
+```powershell
+moon run src/cmd/main -- run --provider deepseek:deepseek-flash `
+  --text "帮我看看屏幕上有什么，然后点一下中间的按钮" `
+  --max-turns 3 --max-tokens 300 --quiet
+```
+
+带截图（请求会以 `data:image/...;base64,...` 附在最后一条 user 消息里）：
+
+```powershell
+moon run src/cmd/main -- run --provider deepseek:deepseek-flash --text "..." --image screen.jpg
+```
+
+自定义 base URL（例如代理/兼容网关，仍然只会走 DeepSeek 格式）：
+
+```powershell
+$env:KB_DEEPSEEK_BASE_URL = "https://api.deepseek.com"
+```
+
+### 即时命令 / 解析器 / 回放
+
+```powershell
+moon run src/cmd/main -- instant "scroll down 2"
+moon run src/cmd/main -- instant "open github.com/trending"
+moon run src/cmd/main -- parse "click(10, 20, right, x2)"
+moon run src/cmd/main -- parse "press cmd+shift+t" --space pixels
+moon run src/cmd/main -- replay runs/            # 目录中最新的 jsonl
+moon run src/cmd/main -- replay runs/kb-xxx.jsonl
+```
+
+`run --text "scroll down"` 会先在客户端命中 instant 命令，直接打印 `instant: scroll ...`，然后仍通过安全门与 dry-run 执行器运行（provider 显示为 `fake:instant`，不会调用模型）。`click` 这类依赖指针的即时命令在没有指针信息时会报错并返回 1，而不是擅自猜测位置。
+
+### 退出码
+
+| 命令 | 0 | 1 | 2 |
+|---|---|---|---|
+| `run` | `done` / `asked` / `max_turns` | 模型错误、超时、`stopped` 等 | 参数/配置错误、provider 或 decider 被禁用、`--live` 被拒绝、无 `--text` |
+| `doctor` | 配置与检查通过（`--ping` 全部成功） | 存在问题或 ping 失败 | 未知参数 |
+| `instant` | 命中并给出命令 | 计划失败（如 `click` 无指针） | 参数错误 |
+| `replay` | 完整重放 | 无日志/损坏/未终止的最后一行 | — |
+
+## 环境变量
+
+| 变量 | 作用 |
+|---|---|
+| `DEEPSEEK_API_KEY` | DeepSeek API key（唯一使用的 key） |
+| `KB_DEEPSEEK_BASE_URL` / `DEEPSEEK_BASE_URL` | DeepSeek base URL，默认 `https://api.deepseek.com` |
+| `KB_PROVIDER` / `FREEFALL_PROVIDER` | 默认 `deepseek:deepseek-flash`；被禁用的 vendor 会被拒绝 |
+| `KB_DECIDER` / `FREEFALL_DECIDER` | 默认 `local`；非本地 decider 会被拒绝 |
+| `KB_RUNS_DIR` / `FREEFALL_RUNS_DIR` | JSONL 日志目录，默认 `runs` |
+| `KB_PLATFORM` / `FREEFALL_PLATFORM` | `windows`（默认由 `OS` 环境变量推断）/ `macos` / `linux`，影响快捷键确认与提示词 |
+| `KB_COORDINATE_SPACE` / `FREEFALL_COORDINATE_SPACE` | `auto`（默认）\| `pixels` \| `norm1000` |
+| `KB_MAX_TURNS` / `KB_MAX_TOKENS` / `KB_MAX_SECONDS` | 运行限制默认值（CLI 参数优先） |
+| `KB_RISK_THRESHOLD` / `KB_RISK_CHECK` | 安全门阈值（默认 0.6）/ `mutating` \| `off` |
+| `KB_NO_CONFIRM`, `KB_QUIET` | 设为 `1` 时生效 |
+| `KB_VIEWPORT_WIDTH`, `KB_VIEWPORT_HEIGHT` | 虚拟截图尺寸，默认 1280×720 |
+| `KB_IMAGE` / `KB_SCREENSHOT` | 默认附加图片路径 |
+| `KB_FAKE_SCRIPT_FILE`（或 `FREEFALL_FAKE_SCRIPT_FILE`） | 离线脚本 provider 的多轮回复文件 |
+| `KB_FAKE_CHUNK_MS`, `KB_FAKE_TTFT_MS`, `KB_FAKE_CHUNK` | 模拟流式分块延迟、首 token 延迟、分块大小 |
+| `KB_LANGUAGE` / `FREEFALL_STT_LANGUAGE` | 用户语言提示（写入系统提示词） |
+
+## 架构
+
+MoonBit 侧只有一个库包 `jackliu/kb`（`src/`）和一个可执行包 `src/cmd/main`：
+
+```
+moon.mod                     模块定义（jackliu/kb，依赖 moonbitlang/async）
+src/
+  types.mbt                  Message / Frame / Command / Verdict / Parsed
+  keys.mbt                   key 规范化与组合键解析
+  strutil.mbt                字符串、数字、引号、空白处理
+  links.mbt                  instant_link / link_error
+  tlds_data.mbt              IANA 根域 TLD 全量列表（与 freefall/tlds.py 一致）
+  commands.mbt               行命令语法、LineParser、0-1000 网格换算
+  stream_guard.mbt           流式去重/乱序/重启/分歧保护
+  instant.mbt                即时命令匹配与规划
+  risk.mbt                   离线风险启发式（多语言词表）
+  gate.mbt                   安全门：规则、组合键、阈值、确认状态、typed line
+  events.mbt                 命令 -> OS 事件（dry-run 与单元测试共享）
+  prompt.mbt                 系统提示词与每轮上下文
+  providers.mbt              provider 抽象、DeepSeek SSE、fake、base64、脱敏
+  config.mbt                 配置加载、provider/decider 封锁
+  telemetry.mbt              会话时钟、ActionTiming、JSONL、计时表
+  brain.mbt                  多轮规划循环、任务/笔记/反馈、安全门与执行
+  ops.mbt                    replay、doctor 文案
+  *_wbtest.mbt               单元测试与异步集成测试
+  cmd/main/main.mbt          CLI：run / doctor / replay / instant / parse / providers / version
+```
+
+## 设计要点
+
+- **逐行即执行**：`provider_stream` 通过异步回调把每个文本增量交给 `StreamGuard` → `LineParser`，完整命令行立即进入安全门和执行器，不等整段回复结束。
+- **单轮命令计数与计时**：每条命令记录 `line_start/line_done/dispatched` 等会话时钟，写入 JSONL；`replay` 还原 `turn`、`turn_done`、`run_done` 与计时表。
+- **DeepSeek 细节对齐 Freefall**：`coordinate_space = norm1000`，系统提示词改为 0–1000 网格说明；请求关闭 thinking 避免首条命令被延迟/耗尽 `max_tokens`。
+- **错误可读**：4xx/5xx 会解析 JSON 错误并带上状态码与 `Retry-After`（若有）；429/5xx/网络类 blip 在本轮尚无命令执行时重试一次；401/403 给出重新设置 key 的提示；错误消息绝不包含 key 明文。
+- **不假装能做的事**：`--live` 明确拒绝；`inspect/copy` 明确返回当前构建不支持；元素行 `#N` 明确拒绝并让模型回到坐标。
+
+## 测试
+
+```powershell
+moon test
+```
+
+当前 28 个测试覆盖：命令解析/拒绝/围栏/norm1000、StreamGuard、即时命令与 URL 规则、风险词与安全门（含删除/关闭/发送组合键、多语言风险词、确认关闭后仍确认关闭快捷键、held 状态）、provider 与 decider 封锁、base64/base URL/脱敏、DeepSeek 请求体（网格、thinking disabled、图片 data URL、max_tokens）、fake 脚本多轮与 BOM、blip 重试提示，以及 4 个异步 brain 集成测试（demo 全流程与 JSONL、危险输入拒绝后继续、`asked` 提前结束、确认判定与 `max_turns`）。
+
+真实 DeepSeek 路径已通过 `doctor --ping` 与一次流式 `run`（`say` + `done`）人工验证；测试套件本身不访问网络、不花费额度。
+
+## 许可与致谢
+
+MIT。逻辑大量移植自 [Freefall](https://github.com/walidboulanouar/freefall)（Copyright (c) 2026 Freefall contributors），保留其 MIT 许可证声明，见 [LICENSE](LICENSE)。
