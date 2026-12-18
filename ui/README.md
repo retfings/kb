@@ -7,7 +7,8 @@
 ## 功能
 
 - **状态 Logo（参考 Skydive）**：Idle / Listening / Thinking / Working / Paused / Can't find Search / Done，界面内 MoUI Canvas 矢量绘制，`assets/states/` 同时提供 PNG/ICO/SVG；点击 `Use` 可预览/设为当前状态并同步托盘图标
-- **实时语音 & Computer Use 面板（Windows 优先，Skydive-style）**：`kb-agent`（常驻会话、NDJSON stdio）、`kb-voice`（本地 Windows SAPI 中文识别）、Companion Overlay（置顶/点击穿透/不进入截图）、Talk / Pause / Stop、`Ctrl+Shift+Space` 热键、实时字幕与活动日志、5 秒确认倒计时、barge-in、任务中 steering、真实键鼠接管暂停；默认 dry-run + offline fake，勾选 `Live control` 才注入真实输入。详见 [`docs/REALTIME.md`](../docs/REALTIME.md)
+- **实时语音 & Computer Use 面板（Windows 优先，Skydive-style）**：`kb-agent`（常驻会话、NDJSON stdio）、`kb-voice`（本地 Windows SAPI 中文识别）、Companion Overlay（置顶/点击穿透/不进入截图）、Talk / Pause / Stop、`Ctrl+Shift+Space` 热键（复用 `justjavac/global_hotkey`）、实时字幕与活动日志、5 秒确认倒计时、barge-in、任务中 steering、真实键鼠接管暂停；默认 dry-run + offline fake，勾选 `Live control` 才注入真实输入。详见 [`docs/REALTIME.md`](../docs/REALTIME.md)
+- **生态复用**：开机自启用 `moonbit-community/proton_auto_launch`（identifier `kb`），Windows 无控制台窗口用 `justjavac/windows_subsystem`（PE subsystem=GUI）；托盘/Overlay/键鼠接管钩子/语音 helper 无合适库或与 MoUI 事件循环冲突，保留最小自定义 C/C# FFI。完整调研表与「不重复造轮子，没有就自己写 FFI」原则见根 [`README.md`](../README.md)
 - **Windows 系统托盘小图标**：`native_tray.c` 用 `Shell_NotifyIconW` 创建，可设置跟随状态 / 经典 logo / 隐藏；左键唤起窗口，右键菜单 Open kb / Talk·Mute / Pause·Resume / Stop task / Exit；关闭窗口默认隐藏到托盘继续运行（托盘菜单 Exit 才真正退出，隐藏托盘图标时关闭窗口会正常退出）；可勾选 “Start kb when Windows starts” 写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 实现登录后自动显示托盘图标；设置持久化到 `%LOCALAPPDATA%\kb\ui-settings.txt`
 - 经典 Klein Bottle **logo**（`assets/kb-logo.svg/png`）
 - **Provider 封锁状态**：只启用 DeepSeek 与离线 `fake:demo`，其余 LLM API 全部禁用
@@ -76,7 +77,7 @@ moon test app --target native
 
 ```
 ui/
-  moon.mod                 独立模块 retfings/kb_ui（依赖 moui、moui_skia_renderer、justjavac/ffi）
+  moon.mod                 独立模块 retfings/kb_ui（依赖 moui、moui_skia_renderer、ffi、global_hotkey、proton_auto_launch、windows_subsystem）
   moon.work?               （不需要；在 ui/ 目录内独立构建）
   app/
     app.mbt                Model / Msg / update / view / realtime card / logo Canvas / status / task / output
@@ -84,7 +85,7 @@ ui/
     native_agent.c         实时子进程桥（kb-agent / kb-voice 管道队列）+ 20Hz timer
     native_overlay.c       Companion Overlay（置顶、点击穿透、SetWindowDisplayAffinity 排除截图）
     native_tray.c          Windows 托盘、热键、Esc×2、键鼠接管钩子、autostart、设置读写
-    moon.pkg               依赖 moui、views、views/common @paint、services、json、utf8、env、ffi；native-stub
+    moon.pkg               依赖 moui、views、views/common @paint、services、json、utf8、env、ffi、global_hotkey、proton_auto_launch；native-stub
     app_wbtest.mbt         单测
   windows_skia/             Windows 入口（backend/windows + Skia D3D12/raster）
   macos_skia/               macOS 入口（backend/macos + Skia Metal/raster）

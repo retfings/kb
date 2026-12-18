@@ -1,6 +1,6 @@
 # Realtime voice & computer use (Skydive-style)
 
-`kb 0.3.0` adds the first realtime slice of the Skydive-style experience:
+`kb 0.3.1` adds the first realtime slice of the Skydive-style experience:
 
 - a top-center, always-on-top, click-through **Companion overlay** (state logo,
   caption, audio-level rings/bars, hotkey hint), excluded from screen capture
@@ -29,6 +29,13 @@ kb-ui.exe (MoUI + Skia + Companion overlay + tray + hooks)
 `kb-ui` spawns the helpers hidden with pipes (`ui/app/native_agent.c`); no
 network port is opened. Events are polled at 20 Hz through a Windows timer-queue
 subscription.
+
+Library reuse: global hotkey uses `justjavac/global_hotkey`, auto-launch uses
+`moonbit-community/proton_auto_launch`, and the Windows UI entry uses
+`justjavac/windows_subsystem` (no console window). Tray/overlay/low-level input
+hooks/SAPI helper remain minimal custom FFI because no fitting MoonBit library
+exists or the tray library conflicts with MoUI's event loop; see the survey
+table in the root `README.md`.
 
 ## kb-agent protocol
 

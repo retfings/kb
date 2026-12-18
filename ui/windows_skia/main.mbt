@@ -1,5 +1,6 @@
 ///|
 fn main {
+  @windows_subsystem.enable()
   @app.start_shell()
   let runtime = @runtime.new_program_with_dimensions(
     program=@app.program(),

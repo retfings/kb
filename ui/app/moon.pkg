@@ -8,6 +8,8 @@ import {
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/json",
   "justjavac/ffi",
+  "justjavac/global_hotkey",
+  "moonbit-community/proton_auto_launch" @auto_launch,
 }
 
 supported_targets = "native"

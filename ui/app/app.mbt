@@ -45,12 +45,6 @@ extern "C" fn settings_load_ffi() -> Bytes = "kb_ui_settings_load"
 extern "C" fn settings_save_ffi(state : Bytes, tray_mode : Bytes) -> Int32 = "kb_ui_settings_save"
 
 ///|
-extern "C" fn autostart_get_ffi() -> Int32 = "kb_ui_autostart_get"
-
-///|
-extern "C" fn autostart_set_ffi(enable : Int32) -> Int32 = "kb_ui_autostart_set"
-
-///|
 extern "C" fn resolve_tool_ffi(which : Int32) -> Bytes = "kb_ui_resolve_tool"
 
 ///|
@@ -274,6 +268,94 @@ pub(all) enum Msg {
 
 ///|
 let tray_status_ref : Ref[String] = Ref("Tray: not initialized")
+
+///|
+let hotkey_manager_ref : Ref[@global_hotkey.GlobalHotkeyManager?] = Ref(None)
+
+///|
+let hotkey_status_ref : Ref[String] = Ref("Hotkey: not initialized")
+
+///|
+/// Cross-platform global hotkey via `justjavac/global_hotkey` (Windows
+/// RegisterHotKey thread / macOS event tap / Linux X11).
+fn ensure_hotkey_manager() -> Unit {
+  match hotkey_manager_ref.val {
+    Some(_) => ()
+    None =>
+      match @global_hotkey.create() {
+        Ok(mgr) => {
+          match mgr.register("Ctrl+Shift+Space") {
+            Ok(_) =>
+              hotkey_status_ref.val = "Hotkey: Ctrl+Shift+Space (Talk/Mute)"
+            Err(e) => hotkey_status_ref.val = "Hotkey error: " + e
+          }
+          hotkey_manager_ref.val = Some(mgr)
+        }
+        Err(e) => hotkey_status_ref.val = "Hotkey unavailable: " + e
+      }
+  }
+}
+
+///|
+fn destroy_hotkey_manager() -> Unit {
+  match hotkey_manager_ref.val {
+    Some(mgr) => {
+      mgr.destroy()
+      hotkey_manager_ref.val = None
+    }
+    None => ()
+  }
+}
+
+///|
+fn take_hotkey_toggle() -> Bool {
+  let mut toggled = false
+  match hotkey_manager_ref.val {
+    Some(mgr) =>
+      for _acc in mgr.drain_triggered() {
+        toggled = true
+      }
+    None => ()
+  }
+  toggled
+}
+
+///|
+/// Cross-platform auto-launch via `justjavac/auto_launch` (Windows HKCU Run
+/// value `kb`, macOS LaunchAgent, Linux XDG autostart). Identifier `kb`
+/// matches the MSI uninstall cleanup action.
+fn autostart_launcher() -> @auto_launch.AutoLaunch? {
+  match @auto_launch.new("kb (Klein Bottle)", identifier="kb") {
+    Ok(l) => Some(l)
+    Err(_) => None
+  }
+}
+
+///|
+fn autostart_is_enabled() -> Bool {
+  match autostart_launcher() {
+    Some(l) =>
+      match l.is_enabled() {
+        Ok(v) => v
+        Err(_) => false
+      }
+    None => false
+  }
+}
+
+///|
+fn autostart_set_enabled(enable : Bool) -> Bool {
+  match autostart_launcher() {
+    Some(l) => {
+      let res = if enable { l.enable() } else { l.disable() }
+      match res {
+        Ok(_) => true
+        Err(_) => false
+      }
+    }
+    None => false
+  }
+}
 
 ///|
 fn env_first(names : Array[String], default : String) -> String {
@@ -973,7 +1055,7 @@ fn poll_runtime(model : Model) -> Model {
     rt_log(rt, "config sent: provider=" + provider_for_agent(model))
   }
   let flags = tray_poll_events_ffi()
-  if (flags & 1) != 0 {
+  if (flags & 1) != 0 || take_hotkey_toggle() {
     voice_toggle(model)
   }
   if (flags & 2) != 0 {
@@ -1015,6 +1097,7 @@ fn poll_runtime(model : Model) -> Model {
 /// Initialize the system tray icon and realtime helpers from persisted UI
 /// settings. Called by the platform entrypoint before the MoUI event loop.
 pub fn start_shell() -> Unit {
+  ensure_hotkey_manager()
   let _ = agent_start_ffi()
   let _ = voice_start_ffi()
   let (state, tray_mode) = load_ui_settings()
@@ -1026,6 +1109,7 @@ pub fn start_shell() -> Unit {
 pub fn stop_shell() -> Unit {
   let _ = overlay_shutdown_ffi()
   runtime_shutdown_ffi()
+  destroy_hotkey_manager()
   let _ = tray_shutdown_ffi()
 }
 
@@ -1160,7 +1244,7 @@ pub fn Model::new() -> Model {
     refresh_tick: 0,
     state,
     tray_mode,
-    autostart: autostart_get_ffi() != 0,
+    autostart: autostart_is_enabled(),
     rt,
   }
 }
@@ -1296,8 +1380,7 @@ pub fn update(model : Model, msg : Msg) -> Model {
       with_model(model, tray_mode=m, last_status="Tray icon: " + m)
     }
     ToggleAutostart(v) => {
-      let rc = autostart_set_ffi(if v { 1 } else { 0 })
-      let ok = rc == 0
+      let ok = autostart_set_enabled(v)
       with_model(
         model,
         autostart=if ok { v } else { model.autostart },
@@ -1679,6 +1762,8 @@ fn realtime_card(model : Model) -> @moui.View[Msg] {
   let status_line = rt.voice_status +
     "  |  " +
     rt.agent_status +
+    "  |  " +
+    hotkey_status_ref.val +
     (if rt.voice_error.is_empty() { "" } else { "  |  " + rt.voice_error }) +
     (if rt.agent_error.is_empty() { "" } else { "  |  " + rt.agent_error })
   let children : Array[@moui.View[Msg]] = [
@@ -1843,7 +1928,7 @@ pub fn view(model : Model) -> @moui.View[Msg] {
         },
       ),
       @views.badge("Platform: " + platform, tone=@views.BadgeTone::Neutral),
-      @views.badge("v0.3.0", tone=@views.BadgeTone::Accent),
+      @views.badge("v0.3.1", tone=@views.BadgeTone::Accent),
     ],
     width=840.0,
     spacing=8.0,
