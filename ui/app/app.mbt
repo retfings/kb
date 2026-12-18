@@ -381,7 +381,7 @@ pub fn view(model : Model) -> @moui.View[Msg] {
         tone=@views.BadgeTone::Warning,
       ),
       @views.badge("Platform: " + platform, tone=@views.BadgeTone::Neutral),
-      @views.badge("v0.1.0", tone=@views.BadgeTone::Accent),
+      @views.badge("v0.1.1", tone=@views.BadgeTone::Accent),
     ],
     width=840.0,
     spacing=8.0,

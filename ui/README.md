@@ -63,6 +63,10 @@ moon test app --target native
 
 2 个测试：通过 C runner 真正调用 kb CLI 跑通 `fake:demo`，以及 Model 状态更新。
 
+## Windows MSI
+
+仓库提供 `packaging/windows/build-msi.ps1`（WiX 5，per-user 安装包），安装后会在**桌面**和**开始菜单**创建带 kb 图标的快捷方式 `kb (Klein Bottle)`，并安装到 `%LOCALAPPDATA%\Programs\kb`。见根目录 `README.md` 的「Windows 安装包（MSI）」一节。
+
 ## 目录
 
 ```

@@ -1,6 +1,6 @@
 name = "retfings/kb_ui"
 
-version = "0.1.0"
+version = "0.1.1"
 
 preferred_target = "native"
 
