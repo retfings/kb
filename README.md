@@ -1,5 +1,7 @@
 # kb (Klein Bottle)
 
+<p align="center"><img src="assets/kb-logo.png" width="108" alt="kb Klein Bottle logo"></p>
+
 > 未知没有边界，探索永无止境。
 
 `kb` 是用 [MoonBit](https://docs.moonbitlang.cn/) 重写的 [Freefall](../freefall) 智能体核心。
@@ -48,6 +50,31 @@
 - 没有低层全局键盘钩子：`--live` 下「用户鼠标/键盘输入即暂停」未实现；Esc 两次是轮询式尽力而为的终止，不是系统级热键。
 - 远程安全判定模型：仅保留 Freefall 的**离线 local 启发式**，因此也天然满足「不调用其他 LLM API」。
 - 任务列表目前保存在内存中（不落 SQLite）；`runs/` 中的 JSONL 计时日志保持本地。
+
+## 跨平台桌面 UI（MoUI + Skia）
+
+`ui/` 是一个独立的 MoonBit 模块（`retfings/kb_ui`），用社区项目 **MoUI 0.11.2 + Skia** 实现一套代码运行在 **Windows / macOS / Linux** 的原生桌面面板（详见 [`ui/README.md`](ui/README.md)）：
+
+- Klein Bottle **logo**（MoUI Canvas 矢量绘制；`assets/kb-logo.svg` / `kb-logo.png` 为导出资源）+ 应用图标 `assets/kb-tray.png`
+- Provider 封锁状态、`DEEPSEEK_API_KEY` 是否设置（不显示值）、平台、runs 目录、kb CLI 路径
+- 任务输入框 + "Run dry-run"：默认勾选 Offline demo（`fake:demo`，不联网、无费用），也可取消后调用 DeepSeek；输出区显示日志、计时表与退出码
+- 面板只调用 `kb run`（dry-run），不会从 UI 注入真实输入
+- 独立模块，不影响根 `kb` CLI 的构建与测试
+
+```powershell
+# 在仓库根目录先构建 CLI
+moon build --release
+# Windows
+.\ui\scripts\run_windows.ps1
+```
+
+```sh
+# macOS / Linux
+sh ui/scripts/run_macos.sh
+sh ui/scripts/run_linux.sh
+```
+
+> 为什么最终选 MoUI？调研时实测：`NoahLiu/native-gui@0.3.4` 在当前 MSVC 下缺 C 符号无法编译，`lepus-apps/lepus@0.2.5` 依赖旧版 `moon.mod.json` 无法安装，`justjavac/webview` 缺少 Linux 动态库；MoUI 0.11.2 的 `windows_skia` 在本机可直接构建运行，并官方支持 Windows / macOS / Linux / Web。
 
 ## 快速开始
 
@@ -210,6 +237,12 @@ src/
   ops.mbt                    replay、doctor 文案
   *_wbtest.mbt               单元测试与异步集成测试
   cmd/main/main.mbt          CLI：run / doctor / replay / instant / parse / providers / version
+ui/                          MoUI + Skia 跨平台桌面面板（独立模块 retfings/kb_ui）
+  app/                       Model/Msg/view、logo Canvas、native_runner.c（CreateProcessW / popen）
+  windows_skia/ macos_skia/ linux_skia/   三平台入口
+  scripts/                   run_windows.ps1 / run_macos.sh / run_linux.sh
+assets/
+  kb-logo.svg / kb-logo.png / kb-tray.png   Klein Bottle logo 与托盘图标
 ```
 
 ## 设计要点
@@ -227,6 +260,8 @@ moon test
 ```
 
 当前 29 个测试覆盖：命令解析/拒绝/围栏/norm1000、StreamGuard、即时命令与 URL 规则、风险词与安全门（含删除/关闭/发送组合键、多语言风险词、确认关闭后仍确认关闭快捷键、held 状态）、provider 与 decider 封锁、base64/base URL/脱敏、DeepSeek 请求体（网格、thinking disabled、图片 data URL、max_tokens）、fake 脚本多轮与 BOM、Windows VK 映射，blip 重试提示，以及 4 个异步 brain 集成测试（demo 全流程与 JSONL、危险输入拒绝后继续、`asked` 提前结束、确认判定与 `max_turns`）。
+
+UI 另有 2 个测试（`cd ui && moon test app --target native`：C runner 真调用 kb CLI 跑通 fake:demo、Model 更新）。
 
 真实 DeepSeek 路径已通过 `doctor --ping` 与一次流式 `run`（`say` + `done`）人工验证；测试套件本身不访问网络、不花费额度。`--capture` 已在本机 Windows 上验证真实抓屏 -> 缩放 -> JPEG（`fake:demo`，不向模型发送）；`--live --yes-live` 用仅含 `done` 的脚本验证了 live 模式与拒绝未确认的启动，没有在自动化测试中注入真实鼠标键盘以免干扰桌面。
 

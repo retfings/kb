@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="kb (Klein Bottle) logo">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#294580"/>
+      <stop offset="1" stop-color="#0f1a38"/>
+    </linearGradient>
+  </defs>
+  <rect x="10" y="10" width="236" height="236" rx="60" fill="url(#bg)"/>
+  <path d="M56 133 C56 61 110 51 128 128 C146 200 200 189 200 123 C200 61 154 51 128 92 C102 133 72 159 51 143"
+        fill="none" stroke="#ffd466" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="196" cy="198" r="19" fill="#fa7357"/>
+</svg>

@@ -16,7 +16,8 @@ fn print_usage() -> Unit {
       #|run options:
       #|  --provider deepseek:<model>|fake:demo|fake:<name>   (default deepseek:deepseek-flash)
       #|  --decider local                                     (only offline local is enabled)
-      #|  --text TEXT             task text (required)
+      #|  --text TEXT             task text (required unless --text-file)
+    #|  --text-file FILE        read task text from a UTF-8 file (used by the MoUI app)
       #|  --dry-run               plan and print OS events, inject nothing (default)
       #|  --max-turns N           turn limit (default 6)
       #|  --max-tokens N          planner max_tokens per turn (default 600)
@@ -208,12 +209,14 @@ async fn cmd_doctor(args : Array[String]) -> Unit {
 async fn cmd_run(args : Array[String]) -> Unit {
   let cfg = @kb.load_config()
   let mut text = ""
+  let mut text_file = ""
   let mut i = 0
   while i < args.length() {
     let (flag, eq) = flag_parts(args[i])
     if flag == "--provider" ||
       flag == "--decider" ||
       flag == "--text" ||
+      flag == "--text-file" ||
       flag == "--max-turns" ||
       flag == "--max-tokens" ||
       flag == "--max-seconds" ||
@@ -233,6 +236,8 @@ async fn cmd_run(args : Array[String]) -> Unit {
         cfg.decider = v
       } else if flag == "--text" {
         text = v
+      } else if flag == "--text-file" {
+        text_file = v
       } else if flag == "--max-turns" {
         cfg.max_turns = parse_int_arg(flag, v)
       } else if flag == "--max-tokens" {
@@ -308,8 +313,21 @@ async fn cmd_run(args : Array[String]) -> Unit {
     }
     cfg.confirmations = cfg.confirmations && !cfg.no_confirm
   }
+  if @kb.trim_str(text).is_empty() && !text_file.is_empty() {
+    match @fs.read_file(text_file) {
+      data =>
+        try {
+          text = data.text()
+        } catch {
+          _ => {
+            println("error: --text-file is not valid UTF-8")
+            @env.exit(2)
+          }
+        }
+    }
+  }
   if @kb.trim_str(text).is_empty() {
-    println("nothing to do: pass --text \"...\"")
+    println("nothing to do: pass --text \"...\" or --text-file \"...\"")
     @env.exit(2)
   }
   // Provider lock is checked before any network or telemetry work.
