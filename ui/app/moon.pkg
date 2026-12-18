@@ -3,8 +3,10 @@ import {
   "wzzc-dev/moui/core",
   "wzzc-dev/moui/views",
   "wzzc-dev/moui/views/common" @paint,
+  "wzzc-dev/moui/services",
   "moonbitlang/core/env",
   "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
   "justjavac/ffi",
 }
 
@@ -13,5 +15,10 @@ supported_targets = "native"
 pkgtype(kind: "library")
 
 options(
-  "native-stub": [ "native_runner.c", "native_tray.c" ],
+  "native-stub": [
+    "native_runner.c",
+    "native_tray.c",
+    "native_agent.c",
+    "native_overlay.c",
+  ],
 )

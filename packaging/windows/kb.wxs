@@ -3,9 +3,11 @@
 
   Ships:
     kb.exe            MoonBit CLI (provider lock, dry-run planner, live input backend)
-    kb-ui.exe         MoUI + Skia desktop panel
+    kb-agent.exe      long-lived realtime session process (NDJSON stdio protocol)
+    kb-ui.exe         MoUI + Skia desktop panel + Companion overlay + tray
+    kb-voice.exe      local Windows SAPI speech input helper (System.Speech)
     icudtl.dat        Skia ICU data (must sit next to kb-ui.exe)
-    assets\           Klein Bottle logo, tray icon, kb.ico
+    assets\           Klein Bottle logo, tray icon, kb.ico, state logos
     LICENSE.txt, README.md
 
   Per-user install under %LOCALAPPDATA%\Programs\kb, Start menu shortcut,

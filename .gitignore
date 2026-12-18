@@ -6,3 +6,4 @@ runs/
 .env
 packaging/windows/out/
 packaging/windows/*.log
+tools/voice/bin/

@@ -33,6 +33,59 @@ static int g_tray_icon_owned = 0;
 static NOTIFYICONDATAW g_nid;
 static int g_tray_added = 0;
 static UINT g_taskbar_created = 0;
+static int g_pending_toggle = 0;
+static int g_pending_stop = 0;
+static int g_pending_pause = 0;
+static DWORD g_last_esc_tick = 0;
+static volatile int g_user_input_flag = 0;
+static HHOOK g_mouse_hook = NULL;
+static HHOOK g_key_hook = NULL;
+
+static LRESULT CALLBACK kb_ll_mouse_proc(int code, WPARAM wp, LPARAM lp) {
+  if (code == HC_ACTION && wp == WM_MOUSEMOVE) {
+    MSLLHOOKSTRUCT *m = (MSLLHOOKSTRUCT *)lp;
+    if (m != NULL && !(m->flags & LLMHF_INJECTED)) {
+      HWND fg = GetForegroundWindow();
+      DWORD pid = 0;
+      if (fg != NULL) GetWindowThreadProcessId(fg, &pid);
+      if (pid != GetCurrentProcessId()) g_user_input_flag = 1;
+    }
+  }
+  return CallNextHookEx(NULL, code, wp, lp);
+}
+
+static LRESULT CALLBACK kb_ll_key_proc(int code, WPARAM wp, LPARAM lp) {
+  if (code == HC_ACTION && (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN)) {
+    KBDLLHOOKSTRUCT *k = (KBDLLHOOKSTRUCT *)lp;
+    if (k != NULL && !(k->flags & LLKHF_INJECTED)) {
+      HWND fg = GetForegroundWindow();
+      DWORD pid = 0;
+      if (fg != NULL) GetWindowThreadProcessId(fg, &pid);
+      if (pid != GetCurrentProcessId()) g_user_input_flag = 1;
+    }
+  }
+  return CallNextHookEx(NULL, code, wp, lp);
+}
+
+static void kb_install_input_watch(void) {
+  if (g_mouse_hook == NULL) {
+    g_mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, kb_ll_mouse_proc, GetModuleHandleW(NULL), 0);
+  }
+  if (g_key_hook == NULL) {
+    g_key_hook = SetWindowsHookExW(WH_KEYBOARD_LL, kb_ll_key_proc, GetModuleHandleW(NULL), 0);
+  }
+}
+
+static void kb_uninstall_input_watch(void) {
+  if (g_mouse_hook != NULL) {
+    UnhookWindowsHookEx(g_mouse_hook);
+    g_mouse_hook = NULL;
+  }
+  if (g_key_hook != NULL) {
+    UnhookWindowsHookEx(g_key_hook);
+    g_key_hook = NULL;
+  }
+}
 
 static wchar_t *kb_widen(const char *s) {
   if (s == NULL) {
@@ -232,6 +285,12 @@ static LRESULT CALLBACK kb_tray_proc2(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     kb_try_hook_main();
     return 0;
   }
+  if (msg == WM_HOTKEY) {
+    if (wp == 1) {
+      g_pending_toggle = 1;
+    }
+    return 0;
+  }
   if (g_taskbar_created != 0 && msg == g_taskbar_created) {
     if (g_tray_added) {
       Shell_NotifyIconW(NIM_ADD, &g_nid);
@@ -251,6 +310,10 @@ static LRESULT CALLBACK kb_tray_proc2(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
       }
       AppendMenuW(menu, MF_STRING, 1, L"Open kb");
       AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+      AppendMenuW(menu, MF_STRING, 3, L"Talk / Mute");
+      AppendMenuW(menu, MF_STRING, 4, L"Pause / Resume");
+      AppendMenuW(menu, MF_STRING, 5, L"Stop task");
+      AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
       AppendMenuW(menu, MF_STRING, 2, L"Exit");
       POINT pt;
       GetCursorPos(&pt);
@@ -268,6 +331,12 @@ static LRESULT CALLBACK kb_tray_proc2(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
       DestroyMenu(menu);
       if (cmd == 1) {
         kb_show_main_window();
+      } else if (cmd == 3) {
+        g_pending_toggle = 1;
+      } else if (cmd == 4) {
+        g_pending_pause = 1;
+      } else if (cmd == 5) {
+        g_pending_stop = 1;
       } else if (cmd == 2) {
         g_exit_requested = 1;
         kb_try_hook_main();
@@ -320,8 +389,42 @@ static int kb_tray_ensure_window(void) {
   g_nid.uCallbackMessage = KB_TRAY_CALLBACK;
   g_nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
   SetTimer(g_tray_hwnd, 1, 300, NULL);
+  RegisterHotKey(g_tray_hwnd, 1, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_SPACE);
+  kb_install_input_watch();
   kb_try_hook_main();
   return 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t kb_tray_poll_events(void) {
+  kb_tray_ensure_window();
+  int flags = 0;
+  if (g_pending_toggle) {
+    g_pending_toggle = 0;
+    flags |= 1;
+  }
+  if (g_pending_stop) {
+    g_pending_stop = 0;
+    flags |= 2;
+  }
+  if (g_pending_pause) {
+    g_pending_pause = 0;
+    flags |= 4;
+  }
+  if (g_user_input_flag) {
+    g_user_input_flag = 0;
+    flags |= 8;
+  }
+  // Esc twice within 1 second stops the current task and listening.
+  if (GetAsyncKeyState(VK_ESCAPE) & 0x0001) {
+    DWORD now = GetTickCount();
+    if (g_last_esc_tick != 0 && now - g_last_esc_tick <= 1000) {
+      flags |= 2;
+      g_last_esc_tick = 0;
+    } else {
+      g_last_esc_tick = now;
+    }
+  }
+  return flags;
 }
 
 MOONBIT_FFI_EXPORT int32_t kb_tray_update(moonbit_bytes_t icon_path_b, moonbit_bytes_t tooltip_b, moonbit_bytes_t title_b) {
@@ -407,7 +510,9 @@ MOONBIT_FFI_EXPORT int32_t kb_tray_shutdown(void) {
   g_exit_requested = 0;
   g_main_hwnd = NULL;
   g_main_orig_proc = NULL;
+  kb_uninstall_input_watch();
   if (g_tray_hwnd != NULL) {
+    UnregisterHotKey(g_tray_hwnd, 1);
     KillTimer(g_tray_hwnd, 1);
     if (g_tray_added) {
       Shell_NotifyIconW(NIM_DELETE, &g_nid);
@@ -572,6 +677,10 @@ MOONBIT_FFI_EXPORT int32_t kb_tray_hide(void) {
 }
 
 MOONBIT_FFI_EXPORT int32_t kb_tray_shutdown(void) {
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t kb_tray_poll_events(void) {
   return 0;
 }
 

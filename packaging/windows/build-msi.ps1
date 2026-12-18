@@ -11,7 +11,7 @@
   The MSI is not code signed. Requires dotnet (for WiX Toolset 5.0.2).
 #>
 param(
-  [string] $Version = "0.2.1",
+  [string] $Version = "0.3.0",
   [string] $WixVersion = "5.0.2"
 )
 
@@ -27,17 +27,21 @@ $Stage = Join-Path $Out "stage"
 if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $Stage, (Join-Path $Stage "assets") | Out-Null
 
-Write-Host "1/4 building kb CLI (release)"
+Write-Host "1/5 building kb CLI + kb-agent (release)"
 Push-Location -LiteralPath $Root
 try {
   moon update
   moon build --release
   if ($LASTEXITCODE -ne 0) { throw "moon build --release (kb CLI) failed" }
+  moon build --release src/cmd/agent --target native
+  if ($LASTEXITCODE -ne 0) { throw "moon build --release src/cmd/agent failed" }
 } finally { Pop-Location }
 $Cli = Join-Path $Root "_build\native\release\build\cmd\main\main.exe"
 if (-not (Test-Path -LiteralPath $Cli)) { throw "kb CLI release binary not found at $Cli" }
+$Agent = Join-Path $Root "_build\native\release\build\cmd\agent\agent.exe"
+if (-not (Test-Path -LiteralPath $Agent)) { throw "kb-agent release binary not found at $Agent" }
 
-Write-Host "2/4 building kb UI (release, windows_skia)"
+Write-Host "2/5 building kb UI (release, windows_skia)"
 Push-Location -LiteralPath $Ui
 try {
   moon update
@@ -49,9 +53,17 @@ if (-not (Test-Path -LiteralPath $UiExe)) { throw "kb UI release binary not foun
 $Icu = Get-ChildItem -LiteralPath (Join-Path $Ui ".mooncakes\wzzc-dev\moui_skia") -Recurse -Filter "icudtl.dat" -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $Icu) { throw "icudtl.dat not found under ui/.mooncakes/wzzc-dev/moui_skia" }
 
-Write-Host "3/4 staging files"
+Write-Host "3/5 building kb-voice helper (local Windows SAPI speech)"
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root "tools\voice\build-voice.ps1")
+if ($LASTEXITCODE -ne 0) { throw "kb-voice helper build failed" }
+$VoiceExe = Join-Path $Root "tools\voice\bin\kb-voice.exe"
+if (-not (Test-Path -LiteralPath $VoiceExe)) { throw "kb-voice.exe not found at $VoiceExe" }
+
+Write-Host "4/5 staging files"
 Copy-Item -LiteralPath $Cli -Destination (Join-Path $Stage "kb.exe")
+Copy-Item -LiteralPath $Agent -Destination (Join-Path $Stage "kb-agent.exe")
 Copy-Item -LiteralPath $UiExe -Destination (Join-Path $Stage "kb-ui.exe")
+Copy-Item -LiteralPath $VoiceExe -Destination (Join-Path $Stage "kb-voice.exe")
 Copy-Item -LiteralPath $Icu.FullName -Destination (Join-Path $Stage "icudtl.dat")
 Remove-Item -LiteralPath (Join-Path $Stage "assets") -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $Root "assets") -Destination (Join-Path $Stage "assets") -Recurse
@@ -74,7 +86,7 @@ $Staged = Get-ChildItem -LiteralPath $Stage -Recurse -File | Sort-Object FullNam
 Write-Host "staged $($Staged.Count) files, $([math]::Round((($Staged | Measure-Object Length -Sum).Sum) / 1MB, 2)) MB"
 foreach ($F in $Staged) { Write-Host ("  {0,10}  {1}" -f $F.Length, $F.FullName.Substring($Stage.Length + 1)) }
 
-Write-Host "4/4 building MSI (WiX $WixVersion)"
+Write-Host "5/5 building MSI (WiX $WixVersion)"
 $Tools = Join-Path $Out ("tools\wix-" + [Uri]::EscapeDataString($WixVersion))
 if (-not (Test-Path -LiteralPath (Join-Path $Tools "wix.exe"))) {
   New-Item -ItemType Directory -Force -Path $Tools | Out-Null

@@ -1,0 +1,16 @@
+import {
+  "retfings/kb",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitlang/async",
+  "moonbitlang/async/stdio",
+  "justjavac/ffi",
+}
+
+supported_targets = "+native"
+
+pkgtype(kind: "executable")
+
+options(
+  "native-stub": [ "native_agent.c" ],
+)

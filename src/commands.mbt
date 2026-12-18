@@ -1034,3 +1034,21 @@ pub fn parse_all(
 pub fn describe_command(cmd : Command) -> String {
   cmd.raw
 }
+
+///|
+/// Raw source line of a parsed command (for host integrations such as kb-agent).
+pub fn command_raw(cmd : Command) -> String {
+  cmd.raw
+}
+
+///|
+/// Command verb, e.g. "scroll", "click", "type", "done".
+pub fn command_verb(cmd : Command) -> String {
+  cmd.verb
+}
+
+///|
+/// Text payload of commands that carry text (type, say, done, note, open).
+pub fn command_text(cmd : Command) -> String {
+  cmd.text
+}

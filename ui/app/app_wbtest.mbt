@@ -26,3 +26,39 @@ test "model updates from messages" {
   let m4 = update(m3, ClearOutput)
   assert_eq(m4.output, "")
 }
+
+///|
+test "realtime agent events update state, transcript and confirmation" {
+  let m = Model::new()
+  apply_agent_line(
+    m.rt,
+    "{\"type\":\"state\",\"state\":\"thinking\",\"caption\":\"Thinking…\",\"listening\":true}",
+  )
+  assert_true(m.rt.state == Thinking)
+  assert_true(m.rt.listening)
+  apply_agent_line(m.rt, "{\"type\":\"transcript\",\"final\":\"向下滚动\"}")
+  assert_eq(m.rt.transcript_final, "向下滚动")
+  apply_agent_line(
+    m.rt,
+    "{\"type\":\"confirm.request\",\"id\":\"c1\",\"line\":\"press option+f4\",\"reason\":\"quits or closes\"}",
+  )
+  assert_true(m.rt.confirm_active)
+  assert_eq(m.rt.confirm_id, "c1")
+  assert_eq(m.rt.confirm_ticks, 100)
+  apply_agent_line(
+    m.rt,
+    "{\"type\":\"confirm.resolved\",\"id\":\"c1\",\"approved\":true}",
+  )
+  assert_false(m.rt.confirm_active)
+  apply_agent_line(
+    m.rt,
+    "{\"type\":\"state\",\"state\":\"done\",\"caption\":\"done\",\"listening\":false}",
+  )
+  assert_true(m.rt.state == Done)
+  assert_false(m.rt.listening)
+  apply_agent_line(
+    m.rt,
+    "{\"type\":\"state\",\"state\":\"error\",\"caption\":\"boom\"}",
+  )
+  assert_true(m.rt.state == SearchError)
+}

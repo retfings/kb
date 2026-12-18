@@ -11,6 +11,17 @@ if (-not (Test-Path $cli)) {
   Pop-Location
 }
 
+Write-Host "Building kb-agent (debug)..."
+Push-Location $repo
+moon build src/cmd/agent --target native
+Pop-Location
+
+$voice = Join-Path $repo "tools\voice\bin\kb-voice.exe"
+if (-not (Test-Path $voice)) {
+  Write-Host "Building kb-voice helper..."
+  & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "tools\voice\build-voice.ps1")
+}
+
 moon update
 moon build windows_skia --target native
 

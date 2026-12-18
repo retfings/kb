@@ -199,6 +199,12 @@ pub async fn make_provider(cfg : Config) -> Result[Provider, String] {
 }
 
 ///|
+///|
+pub fn provider_error_message(e : ProviderErrorInfo) -> String {
+  e.message
+}
+
+///|
 pub fn provider_name(p : Provider) -> String {
   match p {
     DeepSeek(d) => d.name

@@ -51,7 +51,66 @@ extern "C" fn autostart_get_ffi() -> Int32 = "kb_ui_autostart_get"
 extern "C" fn autostart_set_ffi(enable : Int32) -> Int32 = "kb_ui_autostart_set"
 
 ///|
+extern "C" fn resolve_tool_ffi(which : Int32) -> Bytes = "kb_ui_resolve_tool"
+
+///|
+extern "C" fn agent_start_ffi() -> Int32 = "kb_ui_agent_start"
+
+///|
+extern "C" fn voice_start_ffi() -> Int32 = "kb_ui_voice_start"
+
+///|
+#borrow(line)
+extern "C" fn proc_send_ffi(idx : Int32, line : Bytes) -> Int32 = "kb_ui_proc_send"
+
+///|
+extern "C" fn proc_poll_ffi(idx : Int32) -> Bytes = "kb_ui_proc_poll"
+
+///|
+extern "C" fn proc_alive_ffi(idx : Int32) -> Int32 = "kb_ui_proc_alive"
+
+///|
+extern "C" fn runtime_shutdown_ffi() -> Unit = "kb_ui_runtime_shutdown"
+
+///|
+#borrow(state, icon_path, caption, hint)
+extern "C" fn overlay_update_ffi(
+  state : Bytes,
+  icon_path : Bytes,
+  caption : Bytes,
+  hint : Bytes,
+  level : Int32,
+  listening : Int32,
+  live : Int32,
+) -> Int32 = "kb_overlay_update"
+
+///|
+extern "C" fn overlay_show_ffi() -> Int32 = "kb_overlay_show"
+
+///|
+extern "C" fn overlay_hide_ffi() -> Int32 = "kb_overlay_hide"
+
+///|
+extern "C" fn overlay_shutdown_ffi() -> Int32 = "kb_overlay_shutdown"
+
+///|
+extern "C" fn tray_poll_events_ffi() -> Int32 = "kb_tray_poll_events"
+
+///|
+#borrow(call_closure)
+#owned(tick)
+extern "C" fn poll_timer_start_ffi(
+  call_closure : FuncRef[(() -> Unit) -> Unit],
+  interval_ms : Double,
+  tick : () -> Unit,
+) -> UInt64 = "kb_ui_timer_start"
+
+///|
+extern "C" fn poll_timer_cancel_ffi(handle : UInt64) -> Unit = "kb_ui_timer_cancel"
+
+///|
 /// Skydive-style logo states. `SearchError` is the "Can't find Search" state.
+#derive(Eq)
 pub(all) enum KbState {
   Idle
   Listening
@@ -141,6 +200,40 @@ fn state_tone(state : KbState) -> @views.BadgeTone {
 }
 
 ///|
+struct Rt {
+  mut started : Bool
+  mut configured : Bool
+  mut agent_ok : Bool
+  mut voice_ok : Bool
+  mut agent_proc_ok : Bool
+  mut voice_proc_ok : Bool
+  mut agent_status : String
+  mut voice_status : String
+  mut state : KbState
+  mut caption : String
+  mut transcript_partial : String
+  mut transcript_final : String
+  mut say_text : String
+  mut log_text : String
+  mut log_count : Int32
+  mut listening : Bool
+  mut voice_level : Int32
+  mut live : Bool
+  mut provider : String
+  mut confirm_active : Bool
+  mut confirm_id : String
+  mut confirm_line : String
+  mut confirm_reason : String
+  mut confirm_ticks : Int32
+  mut overlay_visible : Bool
+  mut overlay_sig : String
+  mut rt_input : String
+  mut voice_error : String
+  mut agent_error : String
+  mut takeover_note : String
+}
+
+///|
 pub struct Model {
   task : String
   kb_path : String
@@ -152,6 +245,7 @@ pub struct Model {
   state : KbState
   tray_mode : String
   autostart : Bool
+  rt : Rt
 }
 
 ///|
@@ -167,6 +261,15 @@ pub(all) enum Msg {
   SetTrayMode(String)
   ToggleTray(Bool)
   ToggleAutostart(Bool)
+  AgentPoll
+  SetRealtimeInput(String)
+  SendRealtimeInput
+  ToggleVoice
+  StopAll
+  PauseResume
+  ToggleLive(Bool)
+  ConfirmApprove(Bool)
+  Noop
 }
 
 ///|
@@ -340,16 +443,589 @@ fn sync_tray(state : KbState, tray_mode : String) -> Unit {
 }
 
 ///|
-/// Initialize the system tray icon from the persisted UI settings. Called by
-/// the platform entrypoint before the MoUI event loop starts.
+fn rt_short(s : String, n : Int32) -> String {
+  let t = s.replace_all(old="\n", new=" ")
+  if t.length() > n {
+    t.substring(start=0, end=n) + "…"
+  } else {
+    t
+  }
+}
+
+///|
+fn rt_log(rt : Rt, line : String) -> Unit {
+  rt.log_count += 1
+  let stamped = "#" + rt.log_count.to_string() + " " + rt_short(line, 220)
+  if rt.log_text.is_empty() {
+    rt.log_text = stamped
+  } else {
+    rt.log_text = rt.log_text + "\n" + stamped
+  }
+  let lines = rt.log_text.split("\n").to_array()
+  if lines.length() > 24 {
+    let sb = StringBuilder()
+    let start = lines.length() - 24
+    for i in start..<lines.length() {
+      if i > start {
+        sb.write_char('\n')
+      }
+      sb.write_string(lines[i].to_owned())
+    }
+    rt.log_text = sb.to_string()
+  }
+}
+
+///|
+fn json_escape(s : String) -> String {
+  let sb = StringBuilder()
+  for c in s.to_array() {
+    if c == '"' {
+      sb.write_string("\\\"")
+    } else if c == '\\' {
+      sb.write_string("\\\\")
+    } else if c == '\n' {
+      sb.write_string("\\n")
+    } else if c == '\r' {
+      sb.write_string("\\r")
+    } else if c == '\t' {
+      sb.write_string("\\t")
+    } else if c.to_int() < 32 {
+      sb.write_char(' ')
+    } else {
+      sb.write_char(c)
+    }
+  }
+  sb.to_string()
+}
+
+///|
+fn jstr(j : Json, key : String) -> String {
+  match j {
+    Json::Object(m) =>
+      match m.get(key) {
+        Some(Json::String(s)) => s
+        _ => ""
+      }
+    _ => ""
+  }
+}
+
+///|
+fn jbool(j : Json, key : String) -> Bool {
+  match j {
+    Json::Object(m) =>
+      match m.get(key) {
+        Some(Json::True) => true
+        _ => false
+      }
+    _ => false
+  }
+}
+
+///|
+fn jnum(j : Json, key : String) -> Double {
+  match j {
+    Json::Object(m) =>
+      match m.get(key) {
+        Some(Json::Number(x, ..)) => x
+        _ => 0.0
+      }
+    _ => 0.0
+  }
+}
+
+///|
+fn send_agent(line : String) -> Unit {
+  let _ = proc_send_ffi(0, @ffi.to_cstr(line))
+  ()
+}
+
+///|
+fn send_voice(line : String) -> Unit {
+  let _ = proc_send_ffi(1, @ffi.to_cstr(line))
+  ()
+}
+
+///|
+fn send_agent_text(text : String) -> Unit {
+  send_agent("{\"type\":\"text\",\"text\":\"" + json_escape(text) + "\"}")
+}
+
+///|
+fn provider_for_agent(model : Model) -> String {
+  if model.offline_fake {
+    "fake:demo"
+  } else {
+    configured_provider()
+  }
+}
+
+///|
+fn send_agent_config(model : Model) -> Unit {
+  let p = provider_for_agent(model)
+  send_agent(
+    "{\"type\":\"config\",\"provider\":\"" +
+    json_escape(p) +
+    "\",\"live\":" +
+    (if model.rt.live { "true" } else { "false" }) +
+    "}",
+  )
+  model.rt.configured = true
+}
+
+///|
+fn overlay_hint(model : Model) -> String {
+  let rt = model.rt
+  if rt.confirm_active {
+    "点击 Approve / Cancel，或说“确认”/“取消” · Esc×2 停止"
+  } else if rt.listening {
+    "Ctrl+Shift+Space 静音 · Esc×2 停止 · 可直接打字"
+  } else {
+    "Ctrl+Shift+Space 开始说话 · Esc×2 停止 · 可直接打字"
+  }
+}
+
+///|
+fn overlay_sync(model : Model) -> Unit {
+  let rt = model.rt
+  let active = rt.listening || rt.state != Idle
+  if active && !rt.overlay_visible {
+    let _ = overlay_show_ffi()
+    rt.overlay_visible = true
+  } else if !active && rt.overlay_visible {
+    let _ = overlay_hide_ffi()
+    rt.overlay_visible = false
+    rt.overlay_sig = ""
+  }
+  if active {
+    let icon_rel = "states/kb-" + state_key(rt.state) + ".ico"
+    let icon_path = decode_utf8(asset_path_ffi(@ffi.to_cstr(icon_rel)))
+    let caption = if !rt.caption.is_empty() {
+      rt.caption
+    } else {
+      state_desc(rt.state)
+    }
+    let hint = overlay_hint(model)
+    let level = if rt.listening { rt.voice_level } else { 0 }
+    let sig = state_key(rt.state) +
+      "|" +
+      caption +
+      "|" +
+      hint +
+      "|" +
+      level.to_string() +
+      "|" +
+      (if rt.listening { "1" } else { "0" }) +
+      "|" +
+      (if rt.live { "1" } else { "0" })
+    if sig != rt.overlay_sig {
+      let _ = overlay_update_ffi(
+        @ffi.to_cstr(state_key(rt.state)),
+        @ffi.to_cstr(icon_path),
+        @ffi.to_cstr(caption),
+        @ffi.to_cstr(hint),
+        level,
+        if rt.listening {
+          1
+        } else {
+          0
+        },
+        if rt.live {
+          1
+        } else {
+          0
+        },
+      )
+      rt.overlay_sig = sig
+    }
+  }
+}
+
+///|
+fn apply_agent_line(rt : Rt, line : String) -> Unit {
+  let j = @json.parse(line[:]) catch {
+    _ => {
+      rt_log(rt, "agent: " + line)
+      return
+    }
+  }
+  let typ = jstr(j, "type")
+  match typ {
+    "ready" => {
+      rt.agent_ok = true
+      rt.agent_proc_ok = true
+      rt.provider = jstr(j, "provider")
+      rt.agent_status = "Agent: ready · v" +
+        jstr(j, "version") +
+        " · " +
+        rt.provider
+      rt.agent_error = ""
+      rt_log(rt, "agent ready v" + jstr(j, "version"))
+    }
+    "pong" => ()
+    "config" =>
+      if jbool(j, "ok") {
+        rt.provider = jstr(j, "provider")
+        rt.live = jbool(j, "live")
+        rt.agent_status = "Agent: " +
+          rt.provider +
+          (if rt.live { " · LIVE" } else { " · dry-run" })
+        rt.agent_error = ""
+        rt_log(
+          rt,
+          "config: provider=" +
+          rt.provider +
+          " live=" +
+          (if rt.live { "true" } else { "false" }),
+        )
+      } else {
+        rt.agent_error = jstr(j, "error")
+        rt_log(rt, "config error: " + rt.agent_error)
+      }
+    "state" => {
+      let st = jstr(j, "state")
+      let cap = jstr(j, "caption")
+      match state_from_key(st) {
+        Some(k) => rt.state = k
+        None => ()
+      }
+      rt.caption = cap
+      rt.listening = jbool(j, "listening")
+      rt.takeover_note = ""
+      rt_log(rt, "state " + st + " · " + rt_short(cap, 100))
+    }
+    "transcript" => {
+      let fin = jstr(j, "final")
+      if !fin.is_empty() {
+        rt.transcript_final = fin
+        rt.transcript_partial = ""
+      } else {
+        rt.transcript_partial = jstr(j, "partial")
+      }
+    }
+    "say" => {
+      let t = jstr(j, "text")
+      rt.say_text = t
+      rt.caption = t
+      rt_log(rt, "kb: " + rt_short(t, 140))
+    }
+    "action" => {
+      let st = jstr(j, "status")
+      let ln = jstr(j, "line")
+      let detail = jstr(j, "detail")
+      if ln != "plan" || st != "start" {
+        rt_log(
+          rt,
+          "[" +
+          st +
+          "] " +
+          rt_short(ln, 90) +
+          (if detail.is_empty() { "" } else { " — " + rt_short(detail, 110) }),
+        )
+      }
+    }
+    "confirm.request" => {
+      rt.confirm_active = true
+      rt.confirm_id = jstr(j, "id")
+      rt.confirm_line = jstr(j, "line")
+      rt.confirm_reason = jstr(j, "reason")
+      rt.confirm_ticks = 100
+      rt_log(
+        rt,
+        "confirm needed: " + rt.confirm_line + " (" + rt.confirm_reason + ")",
+      )
+    }
+    "confirm.resolved" => {
+      rt.confirm_active = false
+      rt.confirm_ticks = 0
+      rt_log(
+        rt,
+        "confirm " +
+        (if jbool(j, "approved") { "approved" } else { "rejected" }),
+      )
+    }
+    "done" => rt_log(rt, "done: " + rt_short(jstr(j, "summary"), 140))
+    "error" => {
+      let msg = jstr(j, "message")
+      rt.agent_error = msg
+      rt_log(rt, "error: " + rt_short(msg, 140))
+    }
+    "bye" => {
+      rt.agent_ok = false
+      rt.agent_proc_ok = false
+      rt.agent_status = "Agent: stopped"
+    }
+    _ => rt_log(rt, "agent: " + rt_short(line, 140))
+  }
+}
+
+///|
+fn apply_voice_line(model : Model, line : String) -> Unit {
+  let rt = model.rt
+  let j = @json.parse(line[:]) catch {
+    _ => {
+      rt_log(rt, "voice: " + line)
+      return
+    }
+  }
+  let typ = jstr(j, "type")
+  match typ {
+    "ready" => {
+      rt.voice_ok = true
+      rt.voice_proc_ok = true
+      rt.voice_error = ""
+      rt.voice_status = "Voice: SAPI " +
+        jstr(j, "culture") +
+        " · " +
+        jstr(j, "recognizer")
+      rt_log(rt, "voice ready · " + rt.voice_status)
+    }
+    "warn" => rt_log(rt, "voice warn: " + jstr(j, "message"))
+    "state" => {
+      let on = jbool(j, "listening")
+      rt.listening = on
+      if on {
+        rt.voice_status = "Voice: listening (local SAPI)"
+        send_agent("{\"type\":\"listen.start\"}")
+        rt.voice_level = 0
+      } else {
+        rt.voice_status = "Voice: idle (mic off)"
+        send_agent("{\"type\":\"listen.stop\"}")
+        rt.transcript_partial = ""
+      }
+    }
+    "speech.start" => {
+      rt.transcript_partial = ""
+      rt.voice_level = 0
+      if rt.state == Thinking || rt.state == Working {
+        send_agent("{\"type\":\"interrupt\"}")
+        rt.takeover_note = "Barge-in：检测到语音，正在暂停当前任务…"
+        rt_log(rt, "barge-in: speech detected while working; interrupt sent")
+      } else if rt.state == Idle || rt.state == Done || rt.state == SearchError {
+        send_agent("{\"type\":\"listen.start\"}")
+      }
+    }
+    "level" => {
+      let v = jnum(j, "value")
+      rt.voice_level = v.to_int()
+    }
+    "hypothesis" => {
+      let t = jstr(j, "text")
+      rt.transcript_partial = t
+      if rt.state == Idle || rt.state == Done {
+        rt.state = Listening
+        rt.caption = if t.is_empty() { "正在聆听…" } else { t }
+      }
+    }
+    "final" => {
+      let t = jstr(j, "text")
+      if !t.is_empty() {
+        if !rt.listening {
+          rt_log(rt, "ignored late voice final: " + rt_short(t, 100))
+          return
+        }
+        rt.transcript_final = t
+        rt.transcript_partial = ""
+        rt_log(rt, "you(voice): " + rt_short(t, 140))
+        send_agent_text(t)
+      }
+    }
+    "error" => {
+      let msg = jstr(j, "message")
+      rt.voice_error = msg
+      rt.voice_status = "Voice error: " + rt_short(msg, 100)
+      rt_log(rt, "voice error: " + rt_short(msg, 160))
+    }
+    "done" => ()
+    _ => ()
+  }
+}
+
+///|
+fn voice_toggle(model : Model) -> Unit {
+  let rt = model.rt
+  if proc_alive_ffi(1) == 0 {
+    let rc = voice_start_ffi()
+    if rc != 0 {
+      rt.voice_error = "kb-voice.exe not found (build tools/voice or reinstall kb)."
+      rt.voice_status = "Voice: unavailable"
+      rt_log(rt, "voice helper missing (rc=" + rc.to_string() + ")")
+      return
+    }
+    rt.voice_proc_ok = true
+  }
+  if rt.listening {
+    send_voice("{\"cmd\":\"stop\"}")
+    rt_log(rt, "voice: stop listening")
+  } else {
+    send_voice(
+      "{\"cmd\":\"start\",\"mode\":\"continuous\",\"culture\":\"zh-CN\"}",
+    )
+    rt.voice_error = ""
+    rt_log(rt, "voice: start listening (local SAPI)")
+  }
+}
+
+///|
+fn stop_all_runtime(model : Model) -> Unit {
+  let rt = model.rt
+  send_agent("{\"type\":\"stop\"}")
+  send_voice("{\"cmd\":\"stop\"}")
+  rt.confirm_active = false
+  rt.confirm_ticks = 0
+  rt.listening = false
+  rt.transcript_partial = ""
+  rt.takeover_note = ""
+  rt.state = Idle
+  rt.caption = "Stopped"
+  let _ = overlay_hide_ffi()
+  rt.overlay_visible = false
+  rt.overlay_sig = ""
+  rt_log(rt, "stop requested")
+}
+
+///|
+fn pause_resume_runtime(model : Model) -> Unit {
+  let rt = model.rt
+  if rt.state == Paused {
+    send_agent("{\"type\":\"resume\"}")
+    rt_log(rt, "resume requested")
+  } else {
+    send_agent("{\"type\":\"pause\"}")
+    rt_log(rt, "pause requested")
+  }
+}
+
+///|
+fn send_realtime_runtime(model : Model) -> Unit {
+  let rt = model.rt
+  let t = trim_task(rt.rt_input)
+  if t.is_empty() {
+    return
+  }
+  if proc_alive_ffi(0) == 0 {
+    let rc = agent_start_ffi()
+    if rc != 0 {
+      rt.agent_error = "kb-agent.exe not found (build src/cmd/agent or reinstall kb)."
+      rt.agent_status = "Agent: unavailable"
+      rt_log(rt, "agent helper missing (rc=" + rc.to_string() + ")")
+      return
+    }
+    rt.agent_proc_ok = true
+    rt.configured = false
+    send_agent_config(model)
+  }
+  if !rt.configured {
+    send_agent_config(model)
+  }
+  send_agent_text(t)
+  rt.transcript_final = t
+  rt.transcript_partial = ""
+  rt.rt_input = ""
+  rt_log(rt, "you(text): " + rt_short(t, 140))
+}
+
+///|
+fn poll_runtime(model : Model) -> Model {
+  let rt = model.rt
+  let mut count = 0
+  while count < 200 {
+    let b = proc_poll_ffi(0)
+    let line = decode_utf8(b)
+    if line.is_empty() {
+      break
+    }
+    apply_agent_line(rt, line)
+    count += 1
+  }
+  count = 0
+  while count < 200 {
+    let b = proc_poll_ffi(1)
+    let line = decode_utf8(b)
+    if line.is_empty() {
+      break
+    }
+    apply_voice_line(model, line)
+    count += 1
+  }
+  let a_alive = proc_alive_ffi(0) != 0
+  let v_alive = proc_alive_ffi(1) != 0
+  if a_alive != rt.agent_proc_ok {
+    rt.agent_proc_ok = a_alive
+    if !a_alive {
+      rt.agent_ok = false
+      rt.agent_status = "Agent: offline"
+      rt.configured = false
+      rt_log(rt, "agent process exited")
+    }
+  }
+  if v_alive != rt.voice_proc_ok {
+    rt.voice_proc_ok = v_alive
+    if !v_alive {
+      rt.voice_ok = false
+      rt.listening = false
+      rt.voice_status = "Voice: helper offline"
+      rt_log(rt, "voice helper exited")
+    }
+  }
+  if a_alive && !rt.configured {
+    send_agent_config(model)
+    rt_log(rt, "config sent: provider=" + provider_for_agent(model))
+  }
+  let flags = tray_poll_events_ffi()
+  if (flags & 1) != 0 {
+    voice_toggle(model)
+  }
+  if (flags & 2) != 0 {
+    stop_all_runtime(model)
+    sync_tray(Idle, model.tray_mode)
+    save_ui_settings(Idle, model.tray_mode)
+  }
+  if (flags & 4) != 0 {
+    pause_resume_runtime(model)
+  }
+  if (flags & 8) != 0 {
+    if (rt.state == Thinking || rt.state == Working) && !rt.confirm_active {
+      send_agent("{\"type\":\"pause\"}")
+      rt.takeover_note = "你已接管：检测到真实鼠标/键盘输入，任务已暂停"
+      rt_log(rt, "user takeover: real input while working; pause sent")
+    }
+  }
+  if rt.confirm_active && rt.confirm_ticks > 0 {
+    rt.confirm_ticks -= 1
+    if rt.confirm_ticks <= 0 {
+      send_agent(
+        "{\"type\":\"confirm\",\"id\":\"" +
+        json_escape(rt.confirm_id) +
+        "\",\"approve\":false}",
+      )
+      rt.confirm_active = false
+      rt_log(rt, "confirmation timed out after 5s; cancelled")
+    }
+  }
+  if rt.state != model.state {
+    sync_tray(rt.state, model.tray_mode)
+    save_ui_settings(rt.state, model.tray_mode)
+  }
+  overlay_sync(model)
+  with_model(model, state=rt.state)
+}
+
+///|
+/// Initialize the system tray icon and realtime helpers from persisted UI
+/// settings. Called by the platform entrypoint before the MoUI event loop.
 pub fn start_shell() -> Unit {
+  let _ = agent_start_ffi()
+  let _ = voice_start_ffi()
   let (state, tray_mode) = load_ui_settings()
   sync_tray(state, tray_mode)
 }
 
 ///|
-/// Shut down tray resources (called at process exit; optional).
+/// Shut down tray/overlay/realtime child processes (called at process exit).
 pub fn stop_shell() -> Unit {
+  let _ = overlay_shutdown_ffi()
+  runtime_shutdown_ffi()
   let _ = tray_shutdown_ffi()
 }
 
@@ -418,6 +1094,7 @@ fn with_model(
     state,
     tray_mode,
     autostart,
+    rt: m.rt,
   }
 }
 
@@ -425,15 +1102,58 @@ fn with_model(
 pub fn Model::new() -> Model {
   let kb = resolve_kb_path()
   let (state, tray_mode) = load_ui_settings()
+  let a_alive = proc_alive_ffi(0) != 0
+  let v_alive = proc_alive_ffi(1) != 0
+  let rt : Rt = {
+    started: true,
+    configured: false,
+    agent_ok: false,
+    voice_ok: false,
+    agent_proc_ok: a_alive,
+    voice_proc_ok: v_alive,
+    agent_status: if a_alive {
+      "Agent: starting…"
+    } else {
+      "Agent: offline (kb-agent.exe not started)"
+    },
+    voice_status: if v_alive {
+      "Voice: starting…"
+    } else {
+      "Voice: offline (kb-voice.exe not started)"
+    },
+    state,
+    caption: state_desc(state),
+    transcript_partial: "",
+    transcript_final: "",
+    say_text: "",
+    log_text: "",
+    log_count: 0,
+    listening: false,
+    voice_level: 0,
+    live: false,
+    provider: "fake:demo",
+    confirm_active: false,
+    confirm_id: "",
+    confirm_line: "",
+    confirm_reason: "",
+    confirm_ticks: 0,
+    overlay_visible: false,
+    overlay_sig: "",
+    rt_input: "",
+    voice_error: "",
+    agent_error: "",
+    takeover_note: "",
+  }
   {
     task: "Say hello in one short sentence, then finish with done \"ok\".",
     kb_path: kb,
     offline_fake: true,
     output: "Welcome to kb (Klein Bottle).\n\n" +
+    "- Realtime voice & computer use: Ctrl+Shift+Space to talk, Esc×2 to stop; typed commands work too.\n" +
     "- The UI is built with MoUI + Skia and runs on Windows, macOS and Linux.\n" +
     "- Only DeepSeek and the offline fake provider are enabled in kb.\n" +
-    "- This panel runs `kb run` in dry-run mode: it never injects mouse or keyboard input.\n" +
-    "- Keep the offline demo checked to use fake:demo (no API key, no cost).\n" +
+    "- Realtime mode starts in dry-run; enable Live control in the realtime card to inject input.\n" +
+    "- Legacy `Run dry-run` below invokes the kb CLI in dry-run mode.\n" +
     "- Logo states: Idle / Listening / Thinking / Working / Paused / Can't find Search / Done.\n",
     last_exit: 0,
     last_status: "Ready",
@@ -441,6 +1161,7 @@ pub fn Model::new() -> Model {
     state,
     tray_mode,
     autostart: autostart_get_ffi() != 0,
+    rt,
   }
 }
 
@@ -463,6 +1184,8 @@ fn run_task(model : Model) -> Model {
     "deepseek:deepseek-flash"
   }
   if kb.is_empty() {
+    model.rt.state = SearchError
+    model.rt.caption = "kb CLI missing"
     sync_tray(SearchError, model.tray_mode)
     save_ui_settings(SearchError, model.tray_mode)
     return with_model(
@@ -499,6 +1222,8 @@ fn run_task(model : Model) -> Model {
     code.to_string() +
     "]\n"
   let next_state = if code == 0 { Done } else { SearchError }
+  model.rt.state = next_state
+  model.rt.caption = if code == 0 { "Run finished" } else { "Run failed" }
   sync_tray(next_state, model.tray_mode)
   save_ui_settings(next_state, model.tray_mode)
   with_model(
@@ -516,7 +1241,15 @@ pub fn update(model : Model, msg : Msg) -> Model {
   match msg {
     SetTask(s) => with_model(model, task=s)
     SetKbPath(s) => with_model(model, kb_path=s)
-    ToggleFake(v) => with_model(model, offline_fake=v)
+    ToggleFake(v) => {
+      let next = with_model(model, offline_fake=v)
+      model.rt.configured = false
+      if proc_alive_ffi(0) != 0 {
+        send_agent_config(next)
+        rt_log(next.rt, "provider switched: " + provider_for_agent(next))
+      }
+      next
+    }
     RunTask => run_task(model)
     Refresh => {
       let kb = resolve_kb_path()
@@ -531,8 +1264,11 @@ pub fn update(model : Model, msg : Msg) -> Model {
       with_model(model, output="", last_status="Output cleared", last_exit=0)
     SetOutput(s) => with_model(model, output=s)
     SetState(st) => {
+      model.rt.state = st
+      model.rt.caption = state_desc(st)
       sync_tray(st, model.tray_mode)
       save_ui_settings(st, model.tray_mode)
+      overlay_sync(model)
       with_model(model, state=st, last_status="State set to " + state_label(st))
     }
     SetTrayMode(mode) => {
@@ -576,6 +1312,62 @@ pub fn update(model : Model, msg : Msg) -> Model {
         },
       )
     }
+    AgentPoll => poll_runtime(model)
+    SetRealtimeInput(s) => {
+      model.rt.rt_input = s
+      model
+    }
+    SendRealtimeInput => {
+      send_realtime_runtime(model)
+      overlay_sync(model)
+      model
+    }
+    ToggleVoice => {
+      voice_toggle(model)
+      model
+    }
+    StopAll => {
+      stop_all_runtime(model)
+      sync_tray(Idle, model.tray_mode)
+      save_ui_settings(Idle, model.tray_mode)
+      with_model(model, state=Idle, last_status="Stopped")
+    }
+    PauseResume => {
+      pause_resume_runtime(model)
+      model
+    }
+    ToggleLive(v) => {
+      model.rt.live = v
+      model.rt.configured = false
+      send_agent_config(model)
+      rt_log(
+        model.rt,
+        if v {
+          "LIVE control enabled: real input injection is on and Esc×2 stops immediately"
+        } else {
+          "Live control disabled: back to dry-run"
+        },
+      )
+      model
+    }
+    ConfirmApprove(approve) => {
+      let rt = model.rt
+      if rt.confirm_active {
+        send_agent(
+          "{\"type\":\"confirm\",\"id\":\"" +
+          json_escape(rt.confirm_id) +
+          "\",\"approve\":" +
+          (if approve { "true" } else { "false" }) +
+          "}",
+        )
+        rt.confirm_ticks = 0
+        if !approve {
+          rt.confirm_active = false
+        }
+      }
+      model
+    }
+    Noop => model
   }
 }
 
@@ -814,6 +1606,197 @@ fn state_icon(state : KbState, size : Double) -> @moui.View[Msg] {
 }
 
 ///|
+fn realtime_card(model : Model) -> @moui.View[Msg] {
+  let rt = model.rt
+  let state_badge = @views.badge(
+    "State: " + state_label(rt.state),
+    tone=state_tone(rt.state),
+  )
+  let agent_badge = @views.badge(
+    rt.agent_status,
+    tone=if rt.agent_ok {
+      @views.BadgeTone::Success
+    } else {
+      @views.BadgeTone::Warning
+    },
+  )
+  let voice_badge = @views.badge(
+    if rt.listening {
+      "Mic: listening"
+    } else if rt.voice_ok {
+      "Mic: ready"
+    } else {
+      "Mic: offline"
+    },
+    tone=if rt.listening {
+      @views.BadgeTone::Accent
+    } else if rt.voice_ok {
+      @views.BadgeTone::Success
+    } else {
+      @views.BadgeTone::Neutral
+    },
+  )
+  let mode_badge = @views.badge(
+    if rt.live {
+      "LIVE · real input"
+    } else {
+      "dry-run"
+    },
+    tone=if rt.live {
+      @views.BadgeTone::Danger
+    } else {
+      @views.BadgeTone::Warning
+    },
+  )
+  let provider_badge = @views.badge(
+    "Realtime model: " + rt.provider,
+    tone=@views.BadgeTone::Neutral,
+  )
+  let talk_label = if rt.listening {
+    "Stop listening (Ctrl+Shift+Space)"
+  } else {
+    "Talk (Ctrl+Shift+Space)"
+  }
+  let talk_variant = if rt.listening {
+    @views.ButtonVariant::Outline
+  } else {
+    @views.ButtonVariant::Primary
+  }
+  let you_text = if !rt.transcript_partial.is_empty() {
+    "You (partial): " + rt.transcript_partial
+  } else if !rt.transcript_final.is_empty() {
+    "You: " + rt.transcript_final
+  } else {
+    "You: —"
+  }
+  let kb_text = if !rt.say_text.is_empty() {
+    "kb: " + rt.say_text
+  } else if !rt.caption.is_empty() {
+    "kb: " + rt.caption
+  } else {
+    "kb: —"
+  }
+  let status_line = rt.voice_status +
+    "  |  " +
+    rt.agent_status +
+    (if rt.voice_error.is_empty() { "" } else { "  |  " + rt.voice_error }) +
+    (if rt.agent_error.is_empty() { "" } else { "  |  " + rt.agent_error })
+  let children : Array[@moui.View[Msg]] = [
+    left_title("Realtime voice & computer use (Skydive-style)"),
+    left_caption(
+      "Press Talk or Ctrl+Shift+Space and speak, or type below. kb streams Idle → Listening → Thinking → Working → Done, accepts mid-task steering, pauses when you move the mouse or type outside kb (user takeover), and stops on Esc×2. Voice capture/ASR is local (Windows SAPI zh-CN); planning stays DeepSeek-only or offline fake.",
+      800.0, true,
+    ),
+    @views.wrap(
+      [state_badge, agent_badge, voice_badge, mode_badge, provider_badge],
+      width=800.0,
+      spacing=8.0,
+      row_spacing=8.0,
+    ),
+    @views.row(
+      [
+        @views.button(talk_label, on_click=ToggleVoice, variant=talk_variant),
+        @views.button(
+          if rt.state == Paused {
+            "Resume"
+          } else {
+            "Pause"
+          },
+          on_click=PauseResume,
+          variant=@views.ButtonVariant::Outline,
+        ),
+        @views.button(
+          "Stop (Esc×2)",
+          on_click=StopAll,
+          variant=@views.ButtonVariant::Outline,
+        ),
+        @views.checkbox("Live control (real input)", checked=rt.live, on_change=fn(
+          v,
+        ) {
+          ToggleLive(v)
+        }),
+      ],
+      spacing=10.0,
+    ),
+    @views.row(
+      [
+        @views.text_field(
+          rt.rt_input,
+          on_input=fn(s) { SetRealtimeInput(s) },
+          placeholder="Speak or type: 向下滚动 / 打开 github.com/trending / 你好 / press alt+f4",
+          variant=@views.TextFieldVariant::Plain,
+          width=650.0,
+        ),
+        @views.button(
+          "Send",
+          on_click=SendRealtimeInput,
+          variant=@views.ButtonVariant::Primary,
+        ),
+      ],
+      spacing=10.0,
+    ),
+    left_text(you_text, 800.0, true),
+    left_text(kb_text, 800.0, true),
+    left_caption(status_line, 800.0, true),
+  ]
+  if !rt.takeover_note.is_empty() {
+    children.push(left_text("! " + rt.takeover_note, 800.0, true))
+  }
+  if rt.confirm_active {
+    let secs = ((rt.confirm_ticks + 19) / 20).to_string()
+    children.push(@views.divider())
+    children.push(
+      left_text(
+        "确认请求 (" +
+        secs +
+        "s): " +
+        rt.confirm_line +
+        "  —  " +
+        rt.confirm_reason,
+        800.0,
+        true,
+      ),
+    )
+    children.push(
+      @views.row(
+        [
+          @views.button(
+            "Approve",
+            on_click=ConfirmApprove(true),
+            variant=@views.ButtonVariant::Primary,
+          ),
+          @views.button(
+            "Cancel",
+            on_click=ConfirmApprove(false),
+            variant=@views.ButtonVariant::Outline,
+          ),
+          left_caption(
+            "也可直接说“确认” / “取消”", 400.0, false,
+          ),
+        ],
+        spacing=10.0,
+      ),
+    )
+  }
+  children.push(@views.divider())
+  children.push(left_caption("Activity log", 800.0, false))
+  children.push(
+    @views.text_area(
+      rt.log_text,
+      on_input=fn(_s) { Noop },
+      lines=7,
+      variant=@views.TextFieldVariant::Plain,
+      width=800.0,
+    ),
+  )
+  @views.card(
+    @views.column(children, spacing=8.0, align=@views.CrossAlign::Start),
+    width=840.0,
+    padding=20.0,
+  )
+}
+
+///|
 pub fn view(model : Model) -> @moui.View[Msg] {
   let provider = configured_provider()
   let allowed = provider_allowed(provider)
@@ -848,11 +1831,19 @@ pub fn view(model : Model) -> @moui.View[Msg] {
         tone=@views.BadgeTone::Success,
       ),
       @views.badge(
-        "Dry-run only from this panel",
-        tone=@views.BadgeTone::Warning,
+        if model.rt.live {
+          "LIVE control enabled"
+        } else {
+          "Realtime dry-run default"
+        },
+        tone=if model.rt.live {
+          @views.BadgeTone::Danger
+        } else {
+          @views.BadgeTone::Warning
+        },
       ),
       @views.badge("Platform: " + platform, tone=@views.BadgeTone::Neutral),
-      @views.badge("v0.2.1", tone=@views.BadgeTone::Accent),
+      @views.badge("v0.3.0", tone=@views.BadgeTone::Accent),
     ],
     width=840.0,
     spacing=8.0,
@@ -1108,12 +2099,21 @@ pub fn view(model : Model) -> @moui.View[Msg] {
   )
 
   let footer : @moui.View[Msg] = left_caption(
-    "Cross-platform: MoUI + Skia renderer (Windows / macOS / Linux). Live input from this shell is intentionally not wired; use the CLI `kb run --live` with confirmation.",
+    "Cross-platform: MoUI + Skia renderer (Windows / macOS / Linux). Realtime computer use defaults to dry-run; enable Live control to inject real input on Windows with confirmation. Legacy CLI dry-run and replay remain available below.",
     840.0, true,
   )
 
   let content : @moui.View[Msg] = @views.column(
-    [header, badges, status_card, states_card, task_card, output_card, footer],
+    [
+      header,
+      badges,
+      realtime_card(model),
+      status_card,
+      states_card,
+      task_card,
+      output_card,
+      footer,
+    ],
     spacing=14.0,
     align=@views.CrossAlign::Start,
   )
@@ -1123,6 +2123,24 @@ pub fn view(model : Model) -> @moui.View[Msg] {
 }
 
 ///|
+fn poll_timer_source() -> @services.TimerSource {
+  @services.TimerSource::from_native_timer(
+    start=poll_timer_start_ffi,
+    cancel=poll_timer_cancel_ffi,
+  )
+}
+
+///|
+fn subscriptions(_model : Model) -> @moui.Subscription[Msg] {
+  poll_timer_source().subscription(
+    interval_ms=50.0,
+    map=_frame => AgentPoll,
+    key="kb.realtime.poll",
+    label="Realtime agent/voice poll",
+  )
+}
+
+///|
 pub fn program() -> @moui.Program[Model, Msg] {
-  @moui.Program::simple(init=Model::new(), update~, view~)
+  @moui.Program::simple(init=Model::new(), update~, view~, subscriptions~)
 }

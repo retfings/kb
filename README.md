@@ -41,13 +41,15 @@
 - **可选截图输入**：`--image FILE` 读取 JPEG/PNG 真实宽高并作为每轮图片附给 DeepSeek（也可用 `KB_IMAGE`）。未提供时使用 `--viewport WxH` 虚拟屏幕（默认 1280×720）。
 - **真实屏幕捕获（社区库）**：`--capture` 每轮调用 `justjavac/screenshots`（Windows GDI BitBlt / macOS CoreGraphics / Linux X11）抓取整个虚拟桌面到临时 PNG，再用 `mizchi/image` 纯 MoonBit 解码 PNG、按 `--max-edge`（默认 1280）双线性缩放、按 `--jpeg-quality`（默认 70）编码 JPEG，删除临时文件后作为 data URL 发给规划模型。`--live` 会自动开启捕获。
 - **真实鼠标键盘注入（自实现 C FFI，Windows）**：`--live` 经交互确认（输入 `yes`，或 `--yes-live` 跳过）后，通过 `src/native_live.c` 调用 Win32 `SetCursorPos` / `SendInput` 执行移动、点击（左/右/中）、双击、拖拽、滚轮、组合键、Unicode 文本等；每条命令仍逐条经过安全门与风险确认，结束时释放仍按住的键和鼠标。`GetAsyncKeyState` 轮询实现 Esc 两次终止（每个事件前及等待期间每 50ms 检查）。
+- **实时语音与 Skydive 风格 Computer Use（0.3.0，Windows 优先）**：`kb-agent` 常驻会话进程（NDJSON stdio）、本地 `kb-voice`（Windows SAPI 中文离线识别，partial + final + 音量）、置顶点击穿透且不进入截图的 Companion Overlay、实时状态 Logo 流转、语音/打字同一会话、任务中改口（steering）、barge-in 打断、真实键鼠接管暂停、5 秒确认倒计时、`Ctrl+Shift+Space` 麦克风热键、`Esc×2`/托盘 Stop。详见 [`docs/REALTIME.md`](docs/REALTIME.md)。
 
-**尚未移植 / 本构建明确不提供**（与 Freefall 的差距）：
+**尚未移植 / 本构建明确不提供**（与 Freefall / Skydive 的差距）：
 
 - macOS Swift 应用、Windows/Linux Rust 客户端、多显示器/单窗口选择、`--exclude-app` 隐藏应用捕获（当前捕获整个虚拟桌面，坐标按虚拟桌面线性映射）。
-- 语音输入/STT/TTS、Live 实时语音模式、MCP server、WebSocket brain server（`serve`）、Guide 绘制覆盖层、辅助功能元素表（`#N` 行会按 Freefall 规则被拒绝并提示用坐标）、应用记忆/例程/更新器/模型目录、Background 模式。
-- 真实输入注入目前**仅 Windows**：macOS/Linux 上 `native_live.c` 是返回错误的 stub，`--live` 会报告错误且不注入。`open`/`inspect`/`copy` 在 live 或本构建中仍返回不支持。
-- 没有低层全局键盘钩子：`--live` 下「用户鼠标/键盘输入即暂停」未实现；Esc 两次是轮询式尽力而为的终止，不是系统级热键。
+- 实时层目前是 **Windows 优先**：`kb-agent` 子进程桥、`kb-voice` 和 Companion Overlay 的 POSIX 实现尚未接入（macOS/Linux 仍可构建主窗口、使用旧版 Task/Run dry-run CLI 与状态 Logo 预览）；TTS 协议已留在 helper 中但尚未接入 UI 策略；DeepSeek 只提供文本/视觉 Chat API，不是 Skydive 的原生音视频实时流；"边说边投机输入并回退修正"尚未实现（partial 目前只做实时字幕和控制词观察）。
+- MCP server、WebSocket brain server（`serve`）、Guide 圈画标注工具（Overlay 目前显示状态/字幕/音量条/确认提示）、辅助功能元素表（`#N` 行会按 Freefall 规则被拒绝并提示用坐标）、应用记忆/例程/更新器/模型目录、Background 模式。
+- 真实输入注入目前**仅 Windows**：macOS/Linux 上 `native_live.c` 是返回错误的 stub，`--live` 会报告错误且不注入。`inspect`/`copy` 仍返回不支持；`open` 在 live 下仅支持通过 ShellExecute 打开 URL/应用名。
+- 用户接管依赖全局低级键鼠钩子（Windows 已实现，忽略 kb 自身注入事件和 kb 窗口内输入）；Esc 两次由 UI 轮询检测，不是系统级热键。
 - 远程安全判定模型：仅保留 Freefall 的**离线 local 启发式**，因此也天然满足「不调用其他 LLM API」。
 - 任务列表目前保存在内存中（不落 SQLite）；`runs/` 中的 JSONL 计时日志保持本地。
 
@@ -55,12 +57,14 @@
 
 `ui/` 是一个独立的 MoonBit 模块（`retfings/kb_ui`），用社区项目 **MoUI 0.11.2 + Skia** 实现一套代码运行在 **Windows / macOS / Linux** 的原生桌面面板（详见 [`ui/README.md`](ui/README.md)）：
 
+- **实时语音 & Computer Use 面板（Skydive-style）**：`kb-ui` 启动 `kb-agent` 和 `kb-voice` 子进程（stdio NDJSON），提供 Talk / Stop listening（`Ctrl+Shift+Space`）、Pause / Resume、Stop（`Esc×2`）、实时打字发送、Live control 开关、实时字幕、确认倒计时（Approve / Cancel）、活动日志；默认 dry-run/offline fake，开启 Live control 后经安全门执行真实输入
+- **Companion Overlay**：屏幕顶部居中置顶、点击穿透、不进截图的状态卡片（状态 Logo + 标题 + 字幕 + 聆听音量条 + 热键提示），随真实事件在 Idle / Listening / Thinking / Working / Paused / Done / Can't find Search 间切换
 - **状态 Logo（参考 Skydive）**：Idle / Listening / Thinking / Working / Paused / Can't find Search / Done 七种状态图标（MoUI Canvas 矢量绘制，同时导出 `assets/states/kb-*.svg/png/ico`）；运行结束会切到 Done 或 Can't find Search，其余状态可在界面里点击 `Use` 预览并设为当前状态
-- **系统托盘小图标（Windows）**：通知区域显示 kb 图标（`Shell_NotifyIconW`），可设置“跟随状态”或“经典 Klein Bottle logo”或隐藏；左键把 kb 窗口带到前台，右键菜单 Open kb / Exit；关闭窗口默认隐藏到托盘继续运行（托盘菜单 Exit 才真正退出）；可勾选 “Start kb when Windows starts” 写入当前用户开机启动项，登录后自动显示托盘图标；设置保存到 `%LOCALAPPDATA%\kb\ui-settings.txt`
+- **系统托盘小图标（Windows）**：通知区域显示 kb 图标（`Shell_NotifyIconW`），可设置“跟随状态”或“经典 Klein Bottle logo”或隐藏；左键把 kb 窗口带到前台，右键菜单 Open kb / Talk·Mute / Pause·Resume / Stop task / Exit；关闭窗口默认隐藏到托盘继续运行（托盘菜单 Exit 才真正退出）；可勾选 “Start kb when Windows starts” 写入当前用户开机启动项，登录后自动显示托盘图标；设置保存到 `%LOCALAPPDATA%\kb\ui-settings.txt`
 - 经典 Klein Bottle **logo**（`assets/kb-logo.svg` / `kb-logo.png`）+ 应用图标 `assets/kb.ico` / `assets/kb-tray.png`
 - Provider 封锁状态、`DEEPSEEK_API_KEY` 是否设置（不显示值）、平台、runs 目录、kb CLI 路径
-- 任务输入框 + "Run dry-run"：默认勾选 Offline demo（`fake:demo`，不联网、无费用），也可取消后调用 DeepSeek；输出区显示日志、计时表与退出码
-- 面板只调用 `kb run`（dry-run），不会从 UI 注入真实输入
+- 旧版任务输入框 + "Run dry-run" 仍保留：默认 Offline demo（`fake:demo`），取消勾选后调用 DeepSeek；输出区显示日志、计时表与退出码
+- 实时面板默认 dry-run；勾选 `Live control (real input)` 才会注入真实输入（仅 Windows），并受安全门、确认倒计时和 `Esc×2`/Stop 保护
 - 独立模块，不影响根 `kb` CLI 的构建与测试
 
 ```powershell
@@ -239,10 +243,14 @@ src/
   ops.mbt                    replay、doctor 文案
   *_wbtest.mbt               单元测试与异步集成测试
   cmd/main/main.mbt          CLI：run / doctor / replay / instant / parse / providers / version
+  cmd/agent/main.mbt         常驻实时会话进程 kb-agent（NDJSON stdio）
 ui/                          MoUI + Skia 跨平台桌面面板（独立模块 retfings/kb_ui）
-  app/                       Model/Msg/view、logo Canvas、native_runner.c（CreateProcessW / popen）
+  app/                       Model/Msg/view、logo Canvas、native_runner.c、native_tray.c、native_agent.c、native_overlay.c
   windows_skia/ macos_skia/ linux_skia/   三平台入口
   scripts/                   run_windows.ps1 / run_macos.sh / run_linux.sh
+tools/voice/                 kb-voice.exe：本地 Windows SAPI 语音 helper（VoiceHelper.cs、build-voice.ps1、test-voice.ps1）
+docs/REALTIME.md             实时语音/Computer Use 架构、协议与限制
+scripts/agent_smoke.py       kb-agent 协议冒烟测试
 assets/
   kb-logo.svg / kb-logo.png / kb-tray.png   Klein Bottle logo 与托盘图标
 ```
@@ -265,6 +273,15 @@ moon test
 
 UI 另有 2 个测试（`cd ui && moon test app --target native`：C runner 真调用 kb CLI 跑通 fake:demo、Model 更新）。
 
+实时层冒烟测试（不联网、dry-run）：
+
+```powershell
+python scripts\agent_smoke.py
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\voice\test-voice.ps1
+```
+
+`agent_smoke.py` 覆盖配置、中文快捷指令、听写输入不误确认、`press alt+f4` 确认流、fake planner 完整 demo；`test-voice.ps1` 用系统 Huihui TTS 合成“向下滚动”再喂给本地 SAPI 识别器验证中文 final 结果。
+
 真实 DeepSeek 路径已通过 `doctor --ping` 与一次流式 `run`（`say` + `done`）人工验证；测试套件本身不访问网络、不花费额度。`--capture` 已在本机 Windows 上验证真实抓屏 -> 缩放 -> JPEG（`fake:demo`，不向模型发送）；`--live --yes-live` 用仅含 `done` 的脚本验证了 live 模式与拒绝未确认的启动，没有在自动化测试中注入真实鼠标键盘以免干扰桌面。
 
 ## Windows 安装包（MSI）
@@ -272,17 +289,17 @@ UI 另有 2 个测试（`cd ui && moon test app --target native`：C runner 真�
 `packaging/windows/` 提供 WiX Toolset 5 打包脚本，生成 **每用户安装** 的 x64 MSI（无需管理员权限，安装到 `%LOCALAPPDATA%\Programs\kb`）：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build-msi.ps1 -Version 0.2.1
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\check-msi.ps1 -Msi packaging\windows\out\kb-0.2.1-x64.msi
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build-msi.ps1 -Version 0.3.0
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\check-msi.ps1 -Msi packaging\windows\out\kb-0.3.0-x64.msi
 ```
 
-产物：`packaging/windows/out/kb-0.2.1-x64.msi`（约 9 MB）。
+产物：`packaging/windows/out/kb-0.3.0-x64.msi`（约 10 MB）。
 
-- 安装内容：`kb.exe`（CLI）、`kb-ui.exe`（MoUI + Skia 面板）、`icudtl.dat`、`assets/`（经典 logo、状态 logo PNG/ICO/SVG、`kb.ico`）、`LICENSE.txt`、`README.md`、`UI-README.md`
+- 安装内容：`kb.exe`（CLI）、`kb-agent.exe`（实时会话进程）、`kb-ui.exe`（MoUI + Skia 面板 + Overlay + 托盘）、`kb-voice.exe`（本地 Windows SAPI 语音 helper）、`icudtl.dat`、`assets/`（经典 logo、状态 logo PNG/ICO/SVG、`kb.ico`）、`LICENSE.txt`、`README.md`、`UI-README.md`
 - 安装行为：写入 `%LOCALAPPDATA%\Programs\kb`，创建**桌面快捷方式**和**开始菜单快捷方式** **kb (Klein Bottle)**（都带 Klein Bottle 图标），并把安装目录追加到当前用户 `PATH`（新终端可直接运行 `kb`）；控制面板/应用列表显示 `kb (Klein Bottle)` 和产品图标
 - 界面安装向导：WiX `WixUI_Minimal`（欢迎、MIT 许可、进度、完成页）；重复安装新版本会触发 MajorUpgrade
 - MSI **未做代码签名**（没有签名证书）；SmartScreen 可能提示未知发布者
-- 卸载：设置 > 应用 > 已安装的应用 > `kb (Klein Bottle)`，或 `msiexec /x kb-0.2.1-x64.msi`
+- 卸载：设置 > 应用 > 已安装的应用 > `kb (Klein Bottle)`，或 `msiexec /x kb-0.3.0-x64.msi`
 - 已验证：`msiexec /i` 静默安装成功；从其他工作目录启动已安装的 `kb-ui.exe` 能自动找到同目录 `kb.exe` 并成功运行 `fake:demo`；开始菜单快捷方式与用户 `PATH` 生效；`msiexec /x` 卸载后文件、快捷方式、PATH 均清理干净
 
 ## 许可与致谢

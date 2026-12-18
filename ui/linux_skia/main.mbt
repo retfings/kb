@@ -12,4 +12,5 @@ fn main {
   )
   .backend(@platform_host.entry())
   .run()
+  @app.stop_shell()
 }

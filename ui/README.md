@@ -7,16 +7,17 @@
 ## 功能
 
 - **状态 Logo（参考 Skydive）**：Idle / Listening / Thinking / Working / Paused / Can't find Search / Done，界面内 MoUI Canvas 矢量绘制，`assets/states/` 同时提供 PNG/ICO/SVG；点击 `Use` 可预览/设为当前状态并同步托盘图标
-- **Windows 系统托盘小图标**：`native_tray.c` 用 `Shell_NotifyIconW` 创建，可设置跟随状态 / 经典 logo / 隐藏；左键唤起窗口，右键菜单 Open kb / Exit；关闭窗口默认隐藏到托盘继续运行（托盘菜单 Exit 才真正退出，隐藏托盘图标时关闭窗口会正常退出）；可勾选 “Start kb when Windows starts” 写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 实现登录后自动显示托盘图标；设置持久化到 `%LOCALAPPDATA%\kb\ui-settings.txt`
+- **实时语音 & Computer Use 面板（Windows 优先，Skydive-style）**：`kb-agent`（常驻会话、NDJSON stdio）、`kb-voice`（本地 Windows SAPI 中文识别）、Companion Overlay（置顶/点击穿透/不进入截图）、Talk / Pause / Stop、`Ctrl+Shift+Space` 热键、实时字幕与活动日志、5 秒确认倒计时、barge-in、任务中 steering、真实键鼠接管暂停；默认 dry-run + offline fake，勾选 `Live control` 才注入真实输入。详见 [`docs/REALTIME.md`](../docs/REALTIME.md)
+- **Windows 系统托盘小图标**：`native_tray.c` 用 `Shell_NotifyIconW` 创建，可设置跟随状态 / 经典 logo / 隐藏；左键唤起窗口，右键菜单 Open kb / Talk·Mute / Pause·Resume / Stop task / Exit；关闭窗口默认隐藏到托盘继续运行（托盘菜单 Exit 才真正退出，隐藏托盘图标时关闭窗口会正常退出）；可勾选 “Start kb when Windows starts” 写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 实现登录后自动显示托盘图标；设置持久化到 `%LOCALAPPDATA%\kb\ui-settings.txt`
 - 经典 Klein Bottle **logo**（`assets/kb-logo.svg/png`）
 - **Provider 封锁状态**：只启用 DeepSeek 与离线 `fake:demo`，其余 LLM API 全部禁用
 - DeepSeek key 是否设置（只显示 `set / missing`，不显示值）、base URL、平台、runs 目录
 - **kb CLI 自动定位**：`KB_CLI` → `../_build/.../cmd/main/main.exe` → `_build/...` → `PATH`；也可在界面里编辑并 Refresh
 - **Task 输入框 + Run dry-run**：勾选 `Offline demo`（默认）时使用 `fake:demo`，不联网、不花钱；取消勾选后用 `deepseek:deepseek-flash`（会使用 API key）
 - 输出区显示 CLI 日志、计时表和退出码
-- 本面板**只运行 dry-run**，不会从 UI 注入真实鼠标键盘；真实注入仍走 CLI `kb run --live` 的确认流程
+- 旧版 `Run dry-run` 只运行 dry-run；实时面板默认 dry-run，`Live control` 才注入真实输入；macOS/Linux 的实时子进程桥/Overlay/语音目前为 stub，仍可用旧版 CLI dry-run 与状态预览
 
-界面通过 `kb run --provider ... --text-file <临时文件> --max-turns 3 --quiet` 调用 MoonBit 核心 CLI，是平台无关的进程边界（`app/native_runner.c` 在 Windows 用 `CreateProcessW`，macOS/Linux 用 `popen`；`app/native_tray.c` 提供 Windows 托盘图标与设置文件读写（macOS/Linux 目前为无托盘的 stub））。
+进程边界：旧版面板通过 `kb run --provider ... --text-file <临时文件> --max-turns 3 --quiet` 调用 MoonBit 核心 CLI（`app/native_runner.c` 在 Windows 用 `CreateProcessW`，macOS/Linux 用 `popen`）；实时面板由 `app/native_agent.c` 启动同目录/开发路径的 `kb-agent.exe` 与 `kb-voice.exe`，20Hz timer 轮询 NDJSON 事件；`app/native_overlay.c` 绘制 Companion Overlay；`app/native_tray.c` 提供 Windows 托盘、全局热键 `Ctrl+Shift+Space`、`Esc×2` 检测、低级键鼠接管钩子与设置读写（macOS/Linux 为 stub）。
 
 ## 运行
 
@@ -24,9 +25,11 @@
 
 ```powershell
 moon build --release
+moon build src/cmd/agent --target native
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\voice\build-voice.ps1
 ```
 
-然后按平台运行（脚本会自动 `moon update`、构建 UI、复制 Skia 需要的 `icudtl.dat`）：
+然后按平台运行（Windows 脚本会自动 `moon update`、构建 debug agent/voice helper（若缺失）、构建 UI、复制 Skia 需要的 `icudtl.dat`）：
 
 ```powershell
 # Windows (PowerShell)
@@ -76,9 +79,12 @@ ui/
   moon.mod                 独立模块 retfings/kb_ui（依赖 moui、moui_skia_renderer、justjavac/ffi）
   moon.work?               （不需要；在 ui/ 目录内独立构建）
   app/
-    app.mbt                Model / Msg / update / view / logo Canvas / status / task / output
+    app.mbt                Model / Msg / update / view / realtime card / logo Canvas / status / task / output
     native_runner.c        跨平台子进程 runner（Windows CreateProcessW；POSIX popen）+ CLI 路径探测
-    moon.pkg               依赖 moui、views、views/common @paint、utf8、env、ffi；native-stub
+    native_agent.c         实时子进程桥（kb-agent / kb-voice 管道队列）+ 20Hz timer
+    native_overlay.c       Companion Overlay（置顶、点击穿透、SetWindowDisplayAffinity 排除截图）
+    native_tray.c          Windows 托盘、热键、Esc×2、键鼠接管钩子、autostart、设置读写
+    moon.pkg               依赖 moui、views、views/common @paint、services、json、utf8、env、ffi；native-stub
     app_wbtest.mbt         单测
   windows_skia/             Windows 入口（backend/windows + Skia D3D12/raster）
   macos_skia/               macOS 入口（backend/macos + Skia Metal/raster）

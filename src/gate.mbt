@@ -36,6 +36,18 @@ pub struct SafetyGate {
 }
 
 ///|
+/// Verdict action: "allow" | "confirm" | "deny".
+pub fn verdict_action(v : Verdict) -> String {
+  v.action
+}
+
+///|
+/// Human-readable reason for a verdict.
+pub fn verdict_reason(v : Verdict) -> String {
+  v.reason
+}
+
+///|
 pub fn SafetyGate::new(
   live : Bool,
   confirmations : Bool,

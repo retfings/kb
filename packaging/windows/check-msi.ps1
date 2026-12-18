@@ -42,7 +42,7 @@ try {
   foreach ($F in $Files) {
     Write-Host ("  {0,10}  {1}" -f $F.Length, $F.FullName.Substring($Extract.Length + 1))
   }
-  $Required = @("kb.exe", "kb-ui.exe", "icudtl.dat", "LICENSE.txt", "README.md", "UI-README.md",
+  $Required = @("kb.exe", "kb-agent.exe", "kb-ui.exe", "kb-voice.exe", "icudtl.dat", "LICENSE.txt", "README.md", "UI-README.md",
                 "assets\kb-logo.png", "assets\kb-logo.svg", "assets\kb-tray.png", "assets\kb.ico",
                 "assets\states\kb-idle.ico", "assets\states\kb-listening.ico", "assets\states\kb-thinking.ico",
                 "assets\states\kb-working.ico", "assets\states\kb-paused.ico", "assets\states\kb-error.ico",

@@ -7,6 +7,16 @@ pub struct Message {
 }
 
 ///|
+pub fn system_message(content : String) -> Message {
+  { role: "system", content, }
+}
+
+///|
+pub fn user_message(content : String) -> Message {
+  { role: "user", content, }
+}
+
+///|
 /// One attached frame. `image_b64` is optional: text-only runs have none.
 pub(all) struct Frame {
   width : Int32
