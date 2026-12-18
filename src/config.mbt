@@ -40,6 +40,9 @@ pub(all) struct Config {
   mut fake_chunk : Int32
   mut fake_delay_ms : Int32
   mut fake_ttft_ms : Int32
+  mut capture : Bool
+  mut max_edge : Int32
+  mut jpeg_quality : Int32
 }
 
 ///|
@@ -72,6 +75,9 @@ pub fn default_config() -> Config {
     fake_chunk: 7,
     fake_delay_ms: 0,
     fake_ttft_ms: 0,
+    capture: false,
+    max_edge: 1280,
+    jpeg_quality: 70,
   }
 }
 
@@ -206,6 +212,9 @@ pub fn load_config() -> Config {
   cfg.fake_chunk = env_int(["KB_FAKE_CHUNK"], 7)
   cfg.fake_delay_ms = env_int(["KB_FAKE_CHUNK_MS", "FREEFALL_FAKE_CHUNK_MS"], 0)
   cfg.fake_ttft_ms = env_int(["KB_FAKE_TTFT_MS", "FREEFALL_FAKE_TTFT_MS"], 0)
+  cfg.capture = env_first(["KB_CAPTURE"]) == Some("1")
+  cfg.max_edge = env_int(["KB_MAX_EDGE", "FREEFALL_MAX_EDGE"], 1280)
+  cfg.jpeg_quality = env_int(["KB_JPEG_QUALITY", "FREEFALL_JPEG_QUALITY"], 70)
   cfg
 }
 

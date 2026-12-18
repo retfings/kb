@@ -1,4 +1,4 @@
-name = "jackliu/kb"
+name = "retfings/kb"
 
 version = "0.1.0"
 
@@ -8,7 +8,7 @@ repository = ""
 
 license = "MIT"
 
-keywords = [ "agent", "computer-use", "KB","kb","Klein Bottle" ]
+keywords = [ "agent", "computer-use", "Skydive", "KB", "kb", "Klein Bottle" ]
 
 preferred_target = "native"
 
@@ -18,4 +18,7 @@ source = "src"
 
 import {
   "moonbitlang/async@0.22.11",
+  "justjavac/screenshots@0.1.2",
+  "mizchi/image@0.5.0",
+  "justjavac/ffi@0.2.6",
 }

@@ -220,7 +220,7 @@ pub fn doctor_lines(cfg : Config) -> Array[String] {
   out.push("Runtime")
   out.push("  platform: " + cfg.platform)
   out.push(
-    "  mode: dry-run by default; --live input injection is not available in this MoonBit build",
+    "  mode: dry-run by default; --capture grabs the real screen; --live (Windows) injects real input after confirmation",
   )
   out.push(
     "  runs dir: " +

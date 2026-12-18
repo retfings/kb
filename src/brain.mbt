@@ -196,13 +196,6 @@ fn verdict_with(action : String, reason : String, old : Verdict) -> Verdict {
 }
 
 ///|
-/// Optional live backend hook. This build ships dry-run execution only; the
-/// hook returns an error for `--live` so nothing is ever injected by accident.
-fn live_backend_error() -> String {
-  "live input injection is not implemented in this MoonBit build; use dry-run (default)"
-}
-
-///|
 /// Run one task through the planner / safety gate / executor loop.
 pub async fn run_task(
   cfg : Config,
@@ -248,13 +241,34 @@ pub async fn run_task(
   let mut turn = 0
   let mut blip_retried = false
   let mut done_summary : String? = None
+  let mut kill_switch = false
   while turn < max_turns {
     if clock.now() - start > cfg.max_seconds {
       result.status = "timeout"
       break
     }
     turn += 1
-    let turn_frame = make_frame_for_turn(base_frame, clock.now(), turn)
+    let mut turn_frame = make_frame_for_turn(base_frame, clock.now(), turn)
+    if cfg.capture {
+      match
+        capture_screen_frame(clock.now(), turn, cfg.max_edge, cfg.jpeg_quality) {
+        Ok(f) => turn_frame = f
+        Err(e) => {
+          result.status = "error"
+          result.error = e
+          break
+        }
+      }
+      println(
+        "capture: frame #" +
+        turn_frame.seq.to_string() +
+        " " +
+        turn_frame.width.to_string() +
+        "x" +
+        turn_frame.height.to_string() +
+        " (screenshot -> JPEG)",
+      )
+    }
     let context = build_context(
       task,
       turn_frame,
@@ -308,6 +322,11 @@ pub async fn run_task(
         None => None
       }
       for p in parsed {
+        if kill_switch {
+          let raw = p.raw()
+          println("skipped after kill switch: " + raw)
+          continue
+        }
         if done_queued {
           let raw = p.raw()
           println("ignored after done: \{raw}")
@@ -434,18 +453,25 @@ pub async fn run_task(
                 }
               other =>
                 if is_input_verb(other) {
+                  let evs = plan_events(cmd, held)
                   if live {
-                    res_error = live_backend_error()
+                    match post_live_events(evs, turn_frame, true) {
+                      LiveOk =>
+                        for ev in evs {
+                          events.push(ev)
+                        }
+                      LiveKilled => {
+                        kill_switch = true
+                        println("KILL SWITCH: Esc x2, stopping")
+                      }
+                      LiveError(e) => res_error = e
+                    }
                   } else {
-                    for ev in plan_events(cmd, held) {
+                    for ev in evs {
                       events.push(ev)
                     }
                   }
                 }
-            }
-            if live && res_error.is_empty() && is_input_verb(cmd.verb) {
-              // live backend above always returns an error in this build.
-              res_error = live_backend_error()
             }
             if res_error.is_empty() && !events.is_empty() && !cfg.quiet {
               let mut first = true
@@ -461,6 +487,8 @@ pub async fn run_task(
               "error: " + res_error
             } else if !live && !events.is_empty() {
               "ok, simulated"
+            } else if kill_switch {
+              "stopped"
             } else {
               "ok"
             }
@@ -484,7 +512,7 @@ pub async fn run_task(
     }
     let on_chunk : async (String) -> Unit = raw_chunk => {
       let now = clock.now()
-      if trust_broken {
+      if trust_broken || kill_switch {
         return
       }
       let chunk = sg.feed_plain(raw_chunk)
@@ -685,6 +713,17 @@ pub async fn run_task(
         println("model prose (ignored): '\{shown}'")
       }
     }
+    if kill_switch {
+      result.status = "stopped"
+      result.summary = "stopped by kill switch"
+      result.turns = turn
+      let m : Map[String, Json] = {
+        "turn": Json::number(turn.to_double()),
+        "reason": Json::string("Esc x2"),
+      }
+      tele.event("killed", m)
+      break
+    }
     result.turns = turn
     let asked = started_as_asked(turn_verbs, done_summary)
     if asked {
@@ -714,6 +753,9 @@ pub async fn run_task(
   // Release any keys / mouse button still held.
   let released = release_all(held)
   if released.length() > 0 {
+    if live {
+      let _ = post_live_events(released, base_frame, false)
+    }
     let sb = StringBuilder()
     let mut first = true
     for ev in released {

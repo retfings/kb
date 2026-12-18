@@ -223,7 +223,9 @@ async fn cmd_run(args : Array[String]) -> Unit {
       flag == "--platform" ||
       flag == "--coordinate-space" ||
       flag == "--language" ||
-      flag == "--fake-script" {
+      flag == "--fake-script" ||
+      flag == "--max-edge" ||
+      flag == "--jpeg-quality" {
       let (v, ni) = take_value(flag, eq, args, i)
       if flag == "--provider" {
         cfg.provider = v
@@ -251,6 +253,10 @@ async fn cmd_run(args : Array[String]) -> Unit {
         cfg.language = v
       } else if flag == "--fake-script" {
         cfg.fake_script_path = Some(v)
+      } else if flag == "--max-edge" {
+        cfg.max_edge = parse_int_arg(flag, v)
+      } else if flag == "--jpeg-quality" {
+        cfg.jpeg_quality = parse_int_arg(flag, v)
       }
       i = ni
     } else if flag == "--dry-run" {
@@ -271,16 +277,36 @@ async fn cmd_run(args : Array[String]) -> Unit {
       cfg.no_confirm = true
       cfg.confirmations = false
       i += 1
+    } else if flag == "--capture" {
+      cfg.capture = true
+      i += 1
     } else {
       println("error: unknown run argument '" + args[i] + "'")
       @env.exit(2)
     }
   }
   if cfg.live {
-    println(
-      "error: --live input injection is not implemented in this MoonBit build. kb runs dry-run only (nothing is injected).",
-    )
-    @env.exit(2)
+    if cfg.image_path is None {
+      cfg.capture = true
+    }
+    if !cfg.yes_live {
+      println(
+        "LIVE mode injects real mouse and keyboard input and captures your screen.\nType 'yes' to continue, anything else aborts:",
+      )
+      let answer = try {
+        match @stdio.stdin.read_until("\n") {
+          Some(a) => @kb.trim_str(a).to_lower()
+          None => ""
+        }
+      } catch {
+        _ => ""
+      }
+      if answer != "yes" {
+        println("aborted: live mode was not confirmed")
+        @env.exit(2)
+      }
+    }
+    cfg.confirmations = cfg.confirmations && !cfg.no_confirm
   }
   if @kb.trim_str(text).is_empty() {
     println("nothing to do: pass --text \"...\"")
@@ -313,10 +339,17 @@ async fn cmd_run(args : Array[String]) -> Unit {
   }
   let clock = @kb.SessionClock::new()
   let tele = @kb.Telemetry::new(cfg.runs_dir, clock, true)
+  let mode_text = if cfg.live {
+    "LIVE (real input; Esc twice stops)"
+  } else {
+    "dry-run (nothing is injected)"
+  }
   println(
     "kb " +
     @kb.version() +
-    " | mode=dry-run (nothing is injected) | session " +
+    " | mode=" +
+    mode_text +
+    " | session " +
     tele.session_id(),
   )
   // Build the frame (optional image sets its real pixel size).
@@ -364,7 +397,7 @@ async fn cmd_run(args : Array[String]) -> Unit {
           )
           let fields : Map[String, Json] = {
             "version": Json::string(@kb.version()),
-            "live": Json::boolean(false),
+            "live": Json::boolean(cfg.live),
             "provider": Json::string("fake:instant"),
             "decider": Json::string(cfg.decider),
             "platform": Json::string(cfg.platform),
@@ -407,7 +440,7 @@ async fn cmd_run(args : Array[String]) -> Unit {
   println("provider=" + pname + " decider=" + cfg.decider)
   let fields : Map[String, Json] = {
     "version": Json::string(@kb.version()),
-    "live": Json::boolean(false),
+    "live": Json::boolean(cfg.live),
     "provider": Json::string(pname),
     "decider": Json::string(cfg.decider),
     "platform": Json::string(cfg.platform),

@@ -1,5 +1,5 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "jackliu/kb"
+package "retfings/kb"
 
 import {
   "moonbitlang/async/fs",
@@ -14,6 +14,8 @@ pub fn base64_encode(Bytes) -> String
 pub fn blip_delay(ProviderErrorInfo) -> Double?
 
 pub fn build_context(String, Frame, Int32, Int32, String, Array[String], Array[String], String, Array[String], Bool, String) -> String
+
+pub async fn capture_screen_frame(Double, Int32, Int32, Int32) -> Result[Frame, String]
 
 pub async fn cmd_replay(String) -> Int32
 
@@ -107,6 +109,10 @@ pub let link_invalid : String
 
 pub let link_refused : String
 
+pub fn live_double_escape() -> Bool
+
+pub fn live_screen_size() -> (Int32, Int32)
+
 pub fn load_config() -> Config
 
 pub async fn load_image_frame(String, Double, Int32) -> Result[Frame, String]
@@ -172,6 +178,8 @@ pub let pixels_space : String
 pub fn plan_events(Command, HeldState) -> Array[OSEvent]
 
 pub fn platform_display_name(String) -> String
+
+pub async fn post_live_events(Array[OSEvent], Frame, Bool) -> LiveOutcome
 
 pub fn provider_display(String, String) -> String
 
@@ -244,6 +252,8 @@ pub fn validate_decider_spec(String) -> Result[String, String]
 pub fn validate_provider_spec(String) -> Result[(String, String), String]
 
 pub fn version() -> String
+
+pub fn windows_vk(String) -> (Int32, Bool)
 
 // Errors
 
@@ -325,6 +335,9 @@ pub(all) struct Config {
   mut fake_chunk : Int32
   mut fake_delay_ms : Int32
   mut fake_ttft_ms : Int32
+  mut capture : Bool
+  mut max_edge : Int32
+  mut jpeg_quality : Int32
 }
 
 pub struct DeepSeekProvider {
@@ -401,6 +414,12 @@ pub struct LineParser {
 pub fn LineParser::feed(Self, String) -> Array[Parsed]
 pub fn LineParser::flush(Self) -> Array[Parsed]
 pub fn LineParser::new(Int32, Int32, String) -> Self?
+
+pub enum LiveOutcome {
+  LiveOk
+  LiveKilled
+  LiveError(String)
+}
 
 #derive(Eq, Show)
 pub struct Message {

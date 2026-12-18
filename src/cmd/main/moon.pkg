@@ -1,7 +1,8 @@
 import {
-  "jackliu/kb",
+  "retfings/kb",
   "moonbitlang/core/env",
   "moonbitlang/core/string",
+  "moonbitlang/async/stdio",
 }
 
 supported_targets = "+native"

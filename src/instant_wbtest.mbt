@@ -302,3 +302,19 @@ test "risk heuristic and safety gate rules" {
   assert_eq(vdel.action, "confirm")
   assert_true(vdel.reason.contains("deletes"))
 }
+
+///|
+test "windows virtual-key mapping for live backend" {
+  assert_eq(windows_vk("a"), (0x41, false))
+  assert_eq(windows_vk("Z"), (0x5A, false))
+  assert_eq(windows_vk("5"), (0x35, false))
+  assert_eq(windows_vk("return"), (0x0D, false))
+  assert_eq(windows_vk("delete"), (0x08, false))
+  assert_eq(windows_vk("forwarddelete"), (0x2E, true))
+  assert_eq(windows_vk("left"), (0x25, true))
+  assert_eq(windows_vk("cmd"), (0x5B, true))
+  assert_eq(windows_vk("shift"), (0xA0, false))
+  assert_eq(windows_vk("f12"), (0x7B, false))
+  assert_eq(windows_vk("="), (0xBB, false))
+  assert_eq(windows_vk("nope"), (0, false))
+}
