@@ -11,7 +11,7 @@
   The MSI is not code signed. Requires dotnet (for WiX Toolset 5.0.2).
 #>
 param(
-  [string] $Version = "0.1.0",
+  [string] $Version = "0.2.0",
   [string] $WixVersion = "5.0.2"
 )
 
@@ -53,10 +53,11 @@ Write-Host "3/4 staging files"
 Copy-Item -LiteralPath $Cli -Destination (Join-Path $Stage "kb.exe")
 Copy-Item -LiteralPath $UiExe -Destination (Join-Path $Stage "kb-ui.exe")
 Copy-Item -LiteralPath $Icu.FullName -Destination (Join-Path $Stage "icudtl.dat")
-foreach ($Asset in @("kb-logo.png", "kb-logo.svg", "kb-tray.png", "kb.ico")) {
+Remove-Item -LiteralPath (Join-Path $Stage "assets") -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $Root "assets") -Destination (Join-Path $Stage "assets") -Recurse
+foreach ($Asset in @("kb-logo.png", "kb-logo.svg", "kb-tray.png", "kb.ico", "states\kb-idle.ico", "states\kb-listening.ico", "states\kb-thinking.ico", "states\kb-working.ico", "states\kb-paused.ico", "states\kb-error.ico", "states\kb-done.ico")) {
   $Src = Join-Path $Root "assets\$Asset"
   if (-not (Test-Path -LiteralPath $Src)) { throw "missing asset $Src" }
-  Copy-Item -LiteralPath $Src -Destination (Join-Path $Stage "assets\$Asset")
 }
 Copy-Item -LiteralPath (Join-Path $Root "LICENSE") -Destination (Join-Path $Stage "LICENSE.txt")
 Copy-Item -LiteralPath (Join-Path $Root "README.md") -Destination (Join-Path $Stage "README.md")

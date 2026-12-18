@@ -1,5 +1,6 @@
 ///|
 fn main {
+  @app.start_shell()
   let runtime = @runtime.new_program_with_dimensions(
     program=@app.program(),
     width=1120.0,

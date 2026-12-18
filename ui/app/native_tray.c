@@ -1,0 +1,484 @@
+#include <moonbit.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+
+static moonbit_bytes_t kb_bytes_from_utf8(const char *data, size_t len) {
+  moonbit_bytes_t out = moonbit_make_bytes_raw((int32_t)len);
+  if (len > 0 && data != NULL) {
+    memcpy(out, data, len);
+  }
+  return out;
+}
+
+#if defined(_WIN32) || defined(_WIN64)
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <shellapi.h>
+
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "user32.lib")
+
+#define KB_TRAY_CALLBACK (WM_APP + 0x41)
+#define KB_TRAY_ID 1
+
+static HWND g_tray_hwnd = NULL;
+static HICON g_tray_icon = NULL;
+static int g_tray_icon_owned = 0;
+static NOTIFYICONDATAW g_nid;
+static int g_tray_added = 0;
+static UINT g_taskbar_created = 0;
+
+static wchar_t *kb_widen(const char *s) {
+  if (s == NULL) {
+    return NULL;
+  }
+  int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
+  if (n <= 0) {
+    return NULL;
+  }
+  wchar_t *w = (wchar_t *)malloc((size_t)n * sizeof(wchar_t));
+  if (w != NULL) {
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n);
+  }
+  return w;
+}
+
+static int kb_file_exists_w(const wchar_t *path) {
+  DWORD attr = GetFileAttributesW(path);
+  return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static int kb_exe_dir_w(wchar_t *out, size_t cap) {
+  if (GetModuleFileNameW(NULL, out, (DWORD)cap) == 0) {
+    return -1;
+  }
+  wchar_t *slash = wcsrchr(out, L'\\');
+  if (slash == NULL) {
+    return -1;
+  }
+  *slash = L'\0';
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT moonbit_bytes_t kb_ui_asset_path(moonbit_bytes_t rel_b) {
+  const char *rel = (const char *)rel_b;
+  if (rel == NULL || rel[0] == '\0') {
+    return kb_bytes_from_utf8("", 0);
+  }
+  wchar_t wrel[512];
+  size_t rl = strlen(rel);
+  if (rl >= 500) {
+    return kb_bytes_from_utf8("", 0);
+  }
+  for (size_t i = 0; i <= rl; i++) {
+    wrel[i] = rel[i] == '/' ? L'\\' : (wchar_t)(unsigned char)rel[i];
+  }
+  wchar_t candidates[4][1024];
+  int count = 0;
+  wchar_t exe_dir[MAX_PATH + 4];
+  if (kb_exe_dir_w(exe_dir, MAX_PATH + 1) == 0) {
+    swprintf(candidates[count], 1024, L"%ls\\assets\\%ls", exe_dir, wrel);
+    count++;
+  }
+  wchar_t cwd[1024];
+  DWORD cwd_len = GetCurrentDirectoryW(1024, cwd);
+  if (cwd_len > 0 && cwd_len < 1024) {
+    swprintf(candidates[count], 1024, L"%ls\\assets\\%ls", cwd, wrel);
+    count++;
+    swprintf(candidates[count], 1024, L"%ls\\..\\assets\\%ls", cwd, wrel);
+    count++;
+  }
+  for (int i = 0; i < count; i++) {
+    if (kb_file_exists_w(candidates[i])) {
+      int n = WideCharToMultiByte(CP_UTF8, 0, candidates[i], -1, NULL, 0, NULL, NULL);
+      if (n > 1 && n <= 4096) {
+        char buf[4096];
+        WideCharToMultiByte(CP_UTF8, 0, candidates[i], -1, buf, sizeof(buf), NULL, NULL);
+        return kb_bytes_from_utf8(buf, (size_t)(n - 1));
+      }
+    }
+  }
+  return kb_bytes_from_utf8("", 0);
+}
+
+static int kb_settings_path_w(wchar_t *out, size_t cap) {
+  wchar_t base[MAX_PATH + 4];
+  DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH + 1);
+  if (n == 0 || n >= MAX_PATH + 1) {
+    return -1;
+  }
+  wchar_t dir[MAX_PATH + 16];
+  swprintf(dir, MAX_PATH + 16, L"%ls\\kb", base);
+  CreateDirectoryW(dir, NULL);
+  swprintf(out, cap, L"%ls\\ui-settings.txt", dir);
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT moonbit_bytes_t kb_ui_settings_load(void) {
+  wchar_t path[MAX_PATH + 40];
+  if (kb_settings_path_w(path, MAX_PATH + 40) != 0) {
+    return kb_bytes_from_utf8("", 0);
+  }
+  FILE *f = _wfopen(path, L"rb");
+  if (f == NULL) {
+    return kb_bytes_from_utf8("", 0);
+  }
+  char *buf = NULL;
+  size_t len = 0, cap = 0;
+  char chunk[512];
+  size_t got;
+  while ((got = fread(chunk, 1, sizeof(chunk), f)) > 0) {
+    if (len + got + 1 > cap) {
+      size_t ncap = cap == 0 ? 512 : cap * 2;
+      while (ncap < len + got + 1) ncap *= 2;
+      char *nb = (char *)realloc(buf, ncap);
+      if (nb == NULL) break;
+      buf = nb;
+      cap = ncap;
+    }
+    memcpy(buf + len, chunk, got);
+    len += got;
+  }
+  fclose(f);
+  moonbit_bytes_t out = kb_bytes_from_utf8(buf == NULL ? "" : buf, len);
+  free(buf);
+  return out;
+}
+
+MOONBIT_FFI_EXPORT int32_t kb_ui_settings_save(moonbit_bytes_t state_b, moonbit_bytes_t tray_b) {
+  const char *state = state_b == NULL ? "idle" : (const char *)state_b;
+  const char *tray = tray_b == NULL ? "state" : (const char *)tray_b;
+  wchar_t path[MAX_PATH + 40];
+  if (kb_settings_path_w(path, MAX_PATH + 40) != 0) {
+    return -1;
+  }
+  FILE *f = _wfopen(path, L"wb");
+  if (f == NULL) {
+    return -1;
+  }
+  fprintf(f, "state=%s\ntray=%s\n", state, tray);
+  fclose(f);
+  return 0;
+}
+
+static int kb_show_main_for_title(const wchar_t *title) {
+  if (title == NULL || title[0] == L'\0') {
+    return -1;
+  }
+  HWND h = FindWindowW(NULL, title);
+  if (h == NULL) {
+    return -1;
+  }
+  if (IsIconic(h)) {
+    ShowWindow(h, SW_RESTORE);
+  } else {
+    ShowWindow(h, SW_SHOW);
+  }
+  SetForegroundWindow(h);
+  return 0;
+}
+
+static wchar_t g_main_title[256] = L"kb — Klein Bottle";
+
+static LRESULT CALLBACK kb_tray_proc2(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  if (g_taskbar_created != 0 && msg == g_taskbar_created) {
+    if (g_tray_added) {
+      Shell_NotifyIconW(NIM_ADD, &g_nid);
+    }
+    return 0;
+  }
+  if (msg == KB_TRAY_CALLBACK) {
+    UINT ev = (UINT)(lp & 0xFFFF);
+    if (ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK) {
+      kb_show_main_for_title(g_main_title);
+      return 0;
+    }
+    if (ev == WM_RBUTTONUP) {
+      HMENU menu = CreatePopupMenu();
+      if (menu == NULL) {
+        return 0;
+      }
+      AppendMenuW(menu, MF_STRING, 1, L"Open kb");
+      AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+      AppendMenuW(menu, MF_STRING, 2, L"Exit");
+      POINT pt;
+      GetCursorPos(&pt);
+      SetForegroundWindow(hwnd);
+      int cmd = TrackPopupMenu(
+        menu,
+        TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+        pt.x,
+        pt.y,
+        0,
+        hwnd,
+        NULL
+      );
+      PostMessageW(hwnd, WM_NULL, 0, 0);
+      DestroyMenu(menu);
+      if (cmd == 1) {
+        kb_show_main_for_title(g_main_title);
+      } else if (cmd == 2) {
+        HWND main_hwnd = FindWindowW(NULL, g_main_title);
+        if (main_hwnd != NULL) {
+          PostMessageW(main_hwnd, WM_CLOSE, 0, 0);
+        }
+      }
+      return 0;
+    }
+  }
+  return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static int kb_tray_ensure_window(void) {
+  if (g_tray_hwnd != NULL) {
+    return 0;
+  }
+  WNDCLASSEXW wc;
+  ZeroMemory(&wc, sizeof(wc));
+  wc.cbSize = sizeof(wc);
+  wc.lpfnWndProc = kb_tray_proc2;
+  wc.hInstance = GetModuleHandleW(NULL);
+  wc.lpszClassName = L"KbTrayHostWindowClass";
+  RegisterClassExW(&wc);
+  g_tray_hwnd = CreateWindowExW(
+    0,
+    L"KbTrayHostWindowClass",
+    L"kb tray host",
+    WS_OVERLAPPED,
+    0,
+    0,
+    0,
+    0,
+    NULL,
+    NULL,
+    GetModuleHandleW(NULL),
+    NULL
+  );
+  if (g_tray_hwnd == NULL) {
+    return -1;
+  }
+  g_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
+  ZeroMemory(&g_nid, sizeof(g_nid));
+  g_nid.cbSize = sizeof(g_nid);
+  g_nid.hWnd = g_tray_hwnd;
+  g_nid.uID = KB_TRAY_ID;
+  g_nid.uCallbackMessage = KB_TRAY_CALLBACK;
+  g_nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t kb_tray_update(moonbit_bytes_t icon_path_b, moonbit_bytes_t tooltip_b, moonbit_bytes_t title_b) {
+  if (kb_tray_ensure_window() != 0) {
+    return -1;
+  }
+  const char *icon_path = icon_path_b == NULL ? "" : (const char *)icon_path_b;
+  const char *tooltip = tooltip_b == NULL ? "kb" : (const char *)tooltip_b;
+  const char *title = title_b == NULL ? "" : (const char *)title_b;
+  if (title[0] != '\0') {
+    wchar_t *wt = kb_widen(title);
+    if (wt != NULL) {
+      wcsncpy(g_main_title, wt, 255);
+      g_main_title[255] = L'\0';
+      free(wt);
+    }
+  }
+  HICON new_icon = NULL;
+  int new_owned = 0;
+  if (icon_path[0] != '\0') {
+    wchar_t *wpath = kb_widen(icon_path);
+    if (wpath != NULL) {
+      new_icon = (HICON)LoadImageW(
+        NULL,
+        wpath,
+        IMAGE_ICON,
+        0,
+        0,
+        LR_LOADFROMFILE | LR_DEFAULTSIZE
+      );
+      free(wpath);
+      if (new_icon != NULL) {
+        new_owned = 1;
+      }
+    }
+    if (new_icon == NULL) {
+      return -2;
+    }
+  } else {
+    new_icon = LoadIconW(NULL, IDI_APPLICATION);
+    new_owned = 0;
+    if (new_icon == NULL) {
+      return -3;
+    }
+  }
+  wchar_t *wtip = kb_widen(tooltip);
+  if (wtip != NULL) {
+    wcsncpy(g_nid.szTip, wtip, 127);
+    g_nid.szTip[127] = L'\0';
+    free(wtip);
+  }
+  g_nid.hIcon = new_icon;
+  BOOL ok;
+  if (!g_tray_added) {
+    ok = Shell_NotifyIconW(NIM_ADD, &g_nid);
+  } else {
+    ok = Shell_NotifyIconW(NIM_MODIFY, &g_nid);
+  }
+  if (!ok) {
+    if (new_owned) {
+      DestroyIcon(new_icon);
+    }
+    return -4;
+  }
+  if (g_tray_icon_owned && g_tray_icon != NULL) {
+    DestroyIcon(g_tray_icon);
+  }
+  g_tray_icon = new_icon;
+  g_tray_icon_owned = new_owned;
+  g_tray_added = 1;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t kb_tray_hide(void) {
+  if (g_tray_hwnd != NULL && g_tray_added) {
+    Shell_NotifyIconW(NIM_DELETE, &g_nid);
+    g_tray_added = 0;
+  }
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t kb_tray_shutdown(void) {
+  if (g_tray_hwnd != NULL) {
+    if (g_tray_added) {
+      Shell_NotifyIconW(NIM_DELETE, &g_nid);
+      g_tray_added = 0;
+    }
+    DestroyWindow(g_tray_hwnd);
+    g_tray_hwnd = NULL;
+  }
+  if (g_tray_icon_owned && g_tray_icon != NULL) {
+    DestroyIcon(g_tray_icon);
+  }
+  g_tray_icon = NULL;
+  g_tray_icon_owned = 0;
+  return 0;
+}
+
+#else
+
+#include <sys/stat.h>
+#include <sys/types.h>
+
+MOONBIT_FFI_EXPORT moonbit_bytes_t kb_ui_asset_path(moonbit_bytes_t rel_b) {
+  const char *rel = (const char *)rel_b;
+  if (rel == NULL || rel[0] == '\0') {
+    return kb_bytes_from_utf8("", 0);
+  }
+  char candidates[3][1024];
+  const char *home = getenv("HOME");
+  int count = 0;
+  snprintf(candidates[count++], 1024, "assets/%s", rel);
+  snprintf(candidates[count++], 1024, "../assets/%s", rel);
+  if (home != NULL && home[0] != '\0') {
+    snprintf(candidates[count++], 1024, "%s/Applications/kb.app/Contents/Resources/assets/%s", home, rel);
+  }
+  for (int i = 0; i < count; i++) {
+    FILE *f = fopen(candidates[i], "rb");
+    if (f != NULL) {
+      fclose(f);
+      return kb_bytes_from_utf8(candidates[i], strlen(candidates[i]));
+    }
+  }
+  return kb_bytes_from_utf8("", 0);
+}
+
+static int kb_settings_path_posix(char *out, size_t cap) {
+  const char *xdg = getenv("XDG_CONFIG_HOME");
+  const char *home = getenv("HOME");
+  if (xdg != NULL && xdg[0] != '\0') {
+    char dir[900];
+    snprintf(dir, sizeof(dir), "%s/kb", xdg);
+    mkdir(xdg, 0755);
+    mkdir(dir, 0755);
+    snprintf(out, cap, "%s/ui-settings.txt", dir);
+    return 0;
+  }
+  if (home != NULL && home[0] != '\0') {
+    char dir1[900], dir2[900];
+    snprintf(dir1, sizeof(dir1), "%s/.config", home);
+    snprintf(dir2, sizeof(dir2), "%s/.config/kb", home);
+    mkdir(dir1, 0755);
+    mkdir(dir2, 0755);
+    snprintf(out, cap, "%s/ui-settings.txt", dir2);
+    return 0;
+  }
+  return -1;
+}
+
+MOONBIT_FFI_EXPORT moonbit_bytes_t kb_ui_settings_load(void) {
+  char path[1024];
+  if (kb_settings_path_posix(path, sizeof(path)) != 0) {
+    return kb_bytes_from_utf8("", 0);
+  }
+  FILE *f = fopen(path, "rb");
+  if (f == NULL) {
+    return kb_bytes_from_utf8("", 0);
+  }
+  char *buf = NULL;
+  size_t len = 0, cap = 0;
+  char chunk[512];
+  size_t got;
+  while ((got = fread(chunk, 1, sizeof(chunk), f)) > 0) {
+    if (len + got + 1 > cap) {
+      size_t ncap = cap == 0 ? 512 : cap * 2;
+      while (ncap < len + got + 1) ncap *= 2;
+      char *nb = (char *)realloc(buf, ncap);
+      if (nb == NULL) break;
+      buf = nb;
+      cap = ncap;
+    }
+    memcpy(buf + len, chunk, got);
+    len += got;
+  }
+  fclose(f);
+  moonbit_bytes_t out = kb_bytes_from_utf8(buf == NULL ? "" : buf, len);
+  free(buf);
+  return out;
+}
+
+MOONBIT_FFI_EXPORT int32_t kb_ui_settings_save(moonbit_bytes_t state_b, moonbit_bytes_t tray_b) {
+  char path[1024];
+  if (kb_settings_path_posix(path, sizeof(path)) != 0) {
+    return -1;
+  }
+  FILE *f = fopen(path, "wb");
+  if (f == NULL) {
+    return -1;
+  }
+  const char *state = state_b == NULL ? "idle" : (const char *)state_b;
+  const char *tray = tray_b == NULL ? "state" : (const char *)tray_b;
+  fprintf(f, "state=%s\ntray=%s\n", state, tray);
+  fclose(f);
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t kb_tray_update(moonbit_bytes_t icon_path_b, moonbit_bytes_t tooltip_b, moonbit_bytes_t title_b) {
+  (void)icon_path_b;
+  (void)tooltip_b;
+  (void)title_b;
+  return -1;
+}
+
+MOONBIT_FFI_EXPORT int32_t kb_tray_hide(void) {
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t kb_tray_shutdown(void) {
+  return 0;
+}
+
+#endif

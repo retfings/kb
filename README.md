@@ -55,7 +55,9 @@
 
 `ui/` 是一个独立的 MoonBit 模块（`retfings/kb_ui`），用社区项目 **MoUI 0.11.2 + Skia** 实现一套代码运行在 **Windows / macOS / Linux** 的原生桌面面板（详见 [`ui/README.md`](ui/README.md)）：
 
-- Klein Bottle **logo**（MoUI Canvas 矢量绘制；`assets/kb-logo.svg` / `kb-logo.png` 为导出资源）+ 应用图标 `assets/kb-tray.png`
+- **状态 Logo（参考 Skydive）**：Idle / Listening / Thinking / Working / Paused / Can't find Search / Done 七种状态图标（MoUI Canvas 矢量绘制，同时导出 `assets/states/kb-*.svg/png/ico`）；运行结束会切到 Done 或 Can't find Search，其余状态可在界面里点击 `Use` 预览并设为当前状态
+- **系统托盘小图标（Windows）**：通知区域显示 kb 图标（`Shell_NotifyIconW`），可设置“跟随状态”或“经典 Klein Bottle logo”或隐藏；左键把 kb 窗口带到前台，右键菜单 Open kb / Exit；设置保存到 `%LOCALAPPDATA%\kb\ui-settings.txt`
+- 经典 Klein Bottle **logo**（`assets/kb-logo.svg` / `kb-logo.png`）+ 应用图标 `assets/kb.ico` / `assets/kb-tray.png`
 - Provider 封锁状态、`DEEPSEEK_API_KEY` 是否设置（不显示值）、平台、runs 目录、kb CLI 路径
 - 任务输入框 + "Run dry-run"：默认勾选 Offline demo（`fake:demo`，不联网、无费用），也可取消后调用 DeepSeek；输出区显示日志、计时表与退出码
 - 面板只调用 `kb run`（dry-run），不会从 UI 注入真实输入
@@ -270,17 +272,17 @@ UI 另有 2 个测试（`cd ui && moon test app --target native`：C runner 真�
 `packaging/windows/` 提供 WiX Toolset 5 打包脚本，生成 **每用户安装** 的 x64 MSI（无需管理员权限，安装到 `%LOCALAPPDATA%\Programs\kb`）：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build-msi.ps1 -Version 0.1.1
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\check-msi.ps1 -Msi packaging\windows\out\kb-0.1.1-x64.msi
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build-msi.ps1 -Version 0.2.0
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\check-msi.ps1 -Msi packaging\windows\out\kb-0.2.0-x64.msi
 ```
 
-产物：`packaging/windows/out/kb-0.1.1-x64.msi`（约 9 MB）。
+产物：`packaging/windows/out/kb-0.2.0-x64.msi`（约 9 MB）。
 
-- 安装内容：`kb.exe`（CLI）、`kb-ui.exe`（MoUI + Skia 面板）、`icudtl.dat`、`assets/`（logo 与 `kb.ico`）、`LICENSE.txt`、`README.md`、`UI-README.md`
+- 安装内容：`kb.exe`（CLI）、`kb-ui.exe`（MoUI + Skia 面板）、`icudtl.dat`、`assets/`（经典 logo、状态 logo PNG/ICO/SVG、`kb.ico`）、`LICENSE.txt`、`README.md`、`UI-README.md`
 - 安装行为：写入 `%LOCALAPPDATA%\Programs\kb`，创建**桌面快捷方式**和**开始菜单快捷方式** **kb (Klein Bottle)**（都带 Klein Bottle 图标），并把安装目录追加到当前用户 `PATH`（新终端可直接运行 `kb`）；控制面板/应用列表显示 `kb (Klein Bottle)` 和产品图标
 - 界面安装向导：WiX `WixUI_Minimal`（欢迎、MIT 许可、进度、完成页）；重复安装新版本会触发 MajorUpgrade
 - MSI **未做代码签名**（没有签名证书）；SmartScreen 可能提示未知发布者
-- 卸载：设置 > 应用 > 已安装的应用 > `kb (Klein Bottle)`，或 `msiexec /x kb-0.1.1-x64.msi`
+- 卸载：设置 > 应用 > 已安装的应用 > `kb (Klein Bottle)`，或 `msiexec /x kb-0.2.0-x64.msi`
 - 已验证：`msiexec /i` 静默安装成功；从其他工作目录启动已安装的 `kb-ui.exe` 能自动找到同目录 `kb.exe` 并成功运行 `fake:demo`；开始菜单快捷方式与用户 `PATH` 生效；`msiexec /x` 卸载后文件、快捷方式、PATH 均清理干净
 
 ## 许可与致谢

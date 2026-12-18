@@ -6,7 +6,9 @@
 
 ## 功能
 
-- Klein Bottle **logo**（界面内用 MoUI Canvas 矢量绘制；`assets/kb-logo.svg/png` 为导出资源）
+- **状态 Logo（参考 Skydive）**：Idle / Listening / Thinking / Working / Paused / Can't find Search / Done，界面内 MoUI Canvas 矢量绘制，`assets/states/` 同时提供 PNG/ICO/SVG；点击 `Use` 可预览/设为当前状态并同步托盘图标
+- **Windows 系统托盘小图标**：`native_tray.c` 用 `Shell_NotifyIconW` 创建，可设置跟随状态 / 经典 logo / 隐藏；左键唤起窗口，右键菜单 Open kb / Exit；设置持久化到 `%LOCALAPPDATA%\kb\ui-settings.txt`
+- 经典 Klein Bottle **logo**（`assets/kb-logo.svg/png`）
 - **Provider 封锁状态**：只启用 DeepSeek 与离线 `fake:demo`，其余 LLM API 全部禁用
 - DeepSeek key 是否设置（只显示 `set / missing`，不显示值）、base URL、平台、runs 目录
 - **kb CLI 自动定位**：`KB_CLI` → `../_build/.../cmd/main/main.exe` → `_build/...` → `PATH`；也可在界面里编辑并 Refresh
@@ -14,7 +16,7 @@
 - 输出区显示 CLI 日志、计时表和退出码
 - 本面板**只运行 dry-run**，不会从 UI 注入真实鼠标键盘；真实注入仍走 CLI `kb run --live` 的确认流程
 
-界面通过 `kb run --provider ... --text-file <临时文件> --max-turns 3 --quiet` 调用 MoonBit 核心 CLI，是平台无关的进程边界（`app/native_runner.c` 在 Windows 用 `CreateProcessW`，macOS/Linux 用 `popen`）。
+界面通过 `kb run --provider ... --text-file <临时文件> --max-turns 3 --quiet` 调用 MoonBit 核心 CLI，是平台无关的进程边界（`app/native_runner.c` 在 Windows 用 `CreateProcessW`，macOS/Linux 用 `popen`；`app/native_tray.c` 提供 Windows 托盘图标与设置文件读写（macOS/Linux 目前为无托盘的 stub））。
 
 ## 运行
 

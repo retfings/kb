@@ -1,8 +1,9 @@
 ///|
 /// kb (Klein Bottle) cross-platform desktop shell built with MoUI.
-/// The UI itself is pure MoonBit + MoUI views; long-running agent work is
-/// delegated to the `kb` CLI process so the UI stays platform-neutral
-/// (Windows / macOS / Linux) and never injects input on its own.
+/// The UI is pure MoonBit + MoUI views; long-running agent work is delegated
+/// to the `kb` CLI process. The shell also owns the Windows tray icon and the
+/// Skydive-style state logos (Idle / Listening / Thinking / Working / Paused /
+/// Can't find / Done).
 #borrow(kb_path, task, provider, extra)
 extern "C" fn run_kb_ffi(
   kb_path : Bytes,
@@ -19,6 +20,121 @@ extern "C" fn resolve_cli_ffi() -> Bytes = "kb_ui_resolve_cli"
 extern "C" fn last_exit_ffi() -> Int32 = "kb_ui_last_exit_code"
 
 ///|
+#borrow(icon_path, tooltip, title)
+extern "C" fn tray_update_ffi(
+  icon_path : Bytes,
+  tooltip : Bytes,
+  title : Bytes,
+) -> Int32 = "kb_tray_update"
+
+///|
+extern "C" fn tray_hide_ffi() -> Int32 = "kb_tray_hide"
+
+///|
+extern "C" fn tray_shutdown_ffi() -> Int32 = "kb_tray_shutdown"
+
+///|
+#borrow(rel)
+extern "C" fn asset_path_ffi(rel : Bytes) -> Bytes = "kb_ui_asset_path"
+
+///|
+extern "C" fn settings_load_ffi() -> Bytes = "kb_ui_settings_load"
+
+///|
+#borrow(state, tray_mode)
+extern "C" fn settings_save_ffi(state : Bytes, tray_mode : Bytes) -> Int32 = "kb_ui_settings_save"
+
+///|
+/// Skydive-style logo states. `SearchError` is the "Can't find Search" state.
+pub(all) enum KbState {
+  Idle
+  Listening
+  Thinking
+  Working
+  Paused
+  SearchError
+  Done
+}
+
+///|
+fn all_states() -> Array[KbState] {
+  [Idle, Listening, Thinking, Working, Paused, SearchError, Done]
+}
+
+///|
+fn state_key(state : KbState) -> String {
+  match state {
+    Idle => "idle"
+    Listening => "listening"
+    Thinking => "thinking"
+    Working => "working"
+    Paused => "paused"
+    SearchError => "error"
+    Done => "done"
+  }
+}
+
+///|
+fn state_from_key(key : String) -> KbState? {
+  match key {
+    "idle" => Some(Idle)
+    "listening" => Some(Listening)
+    "thinking" => Some(Thinking)
+    "working" => Some(Working)
+    "paused" => Some(Paused)
+    "error" => Some(SearchError)
+    "done" => Some(Done)
+    _ => None
+  }
+}
+
+///|
+fn state_label(state : KbState) -> String {
+  match state {
+    Idle => "Idle"
+    Listening => "Listening"
+    Thinking => "Thinking"
+    Working => "Working"
+    Paused => "Paused"
+    SearchError => "Can't find Search"
+    Done => "Done"
+  }
+}
+
+///|
+fn state_desc(state : KbState) -> String {
+  match state {
+    Idle => "Follows your cursor"
+    Listening => "Rings follow your voice"
+    Thinking => "A light shimmer"
+    Working => "Flies, leaves a trail"
+    Paused => "Amber and still"
+    SearchError => "One shake, plain words"
+    Done => "Landed, verified"
+  }
+}
+
+///|
+fn state_base_color(state : KbState) -> @core.Color {
+  match state {
+    Paused => @core.Color::rgba(r=0.96, g=0.71, b=0.24)
+    SearchError => @core.Color::rgba(r=0.94, g=0.29, b=0.47)
+    _ => @core.Color::rgba(r=1.0, g=0.415, b=0.27)
+  }
+}
+
+///|
+fn state_tone(state : KbState) -> @views.BadgeTone {
+  match state {
+    Done => @views.BadgeTone::Success
+    SearchError => @views.BadgeTone::Danger
+    Paused => @views.BadgeTone::Warning
+    Idle => @views.BadgeTone::Neutral
+    _ => @views.BadgeTone::Accent
+  }
+}
+
+///|
 pub struct Model {
   task : String
   kb_path : String
@@ -27,6 +143,8 @@ pub struct Model {
   last_exit : Int32
   last_status : String
   refresh_tick : Int32
+  state : KbState
+  tray_mode : String
 }
 
 ///|
@@ -38,7 +156,13 @@ pub(all) enum Msg {
   Refresh
   ClearOutput
   SetOutput(String)
+  SetState(KbState)
+  SetTrayMode(String)
+  ToggleTray(Bool)
 }
+
+///|
+let tray_status_ref : Ref[String] = Ref("Tray: not initialized")
 
 ///|
 fn env_first(names : Array[String], default : String) -> String {
@@ -133,6 +257,95 @@ fn trim_task(s : String) -> String {
 }
 
 ///|
+fn load_ui_settings() -> (KbState, String) {
+  let mut state = Idle
+  let mut tray_mode = "state"
+  let raw = decode_utf8(settings_load_ffi())
+  for line in raw.split("\n").to_array() {
+    let l = line.to_owned()
+    match l.find("=") {
+      Some(i) => {
+        let key = l.substring(start=0, end=i)
+        let value = l.substring(start=i + 1)
+        if key == "state" {
+          match state_from_key(value) {
+            Some(s) => state = s
+            None => ()
+          }
+        } else if key == "tray" {
+          if value == "state" || value == "classic" || value == "off" {
+            tray_mode = value
+          }
+        }
+      }
+      None => ()
+    }
+  }
+  (state, tray_mode)
+}
+
+///|
+fn save_ui_settings(state : KbState, tray_mode : String) -> Unit {
+  let _ = settings_save_ffi(
+    @ffi.to_cstr(state_key(state)),
+    @ffi.to_cstr(tray_mode),
+  )
+  ()
+}
+
+///|
+fn sync_tray(state : KbState, tray_mode : String) -> Unit {
+  if tray_mode == "off" {
+    let _ = tray_hide_ffi()
+    tray_status_ref.val = "Tray: hidden (setting is off)"
+  } else {
+    let rel = if tray_mode == "classic" {
+      "kb.ico"
+    } else {
+      "states/kb-" + state_key(state) + ".ico"
+    }
+    let path = decode_utf8(asset_path_ffi(@ffi.to_cstr(rel)))
+    if path.is_empty() {
+      tray_status_ref.val = "Tray: icon file not found (assets/" +
+        rel +
+        "). Rebuild/reinstall to include assets/states."
+      return
+    }
+    let tooltip = "kb — " + state_label(state) + " — " + state_desc(state)
+    let rc = tray_update_ffi(
+      @ffi.to_cstr(path),
+      @ffi.to_cstr(tooltip),
+      @ffi.to_cstr("kb — Klein Bottle"),
+    )
+    if rc == 0 {
+      tray_status_ref.val = "Tray: active — " +
+        state_label(state) +
+        " icon in the notification area (click to open, right-click for Open kb / Exit)"
+    } else if rc == -2 {
+      tray_status_ref.val = "Tray: could not load icon assets/" + rel
+    } else if rc == -4 {
+      tray_status_ref.val = "Tray: Shell_NotifyIcon failed (explorer not ready?)"
+    } else {
+      tray_status_ref.val = "Tray: unavailable on this platform (native tray is Windows-only for now)"
+    }
+  }
+}
+
+///|
+/// Initialize the system tray icon from the persisted UI settings. Called by
+/// the platform entrypoint before the MoUI event loop starts.
+pub fn start_shell() -> Unit {
+  let (state, tray_mode) = load_ui_settings()
+  sync_tray(state, tray_mode)
+}
+
+///|
+/// Shut down tray resources (called at process exit; optional).
+pub fn stop_shell() -> Unit {
+  let _ = tray_shutdown_ffi()
+}
+
+///|
 fn with_model(
   m : Model,
   task? : String,
@@ -142,6 +355,8 @@ fn with_model(
   last_exit? : Int32,
   last_status? : String,
   refresh_tick? : Int32,
+  state? : KbState,
+  tray_mode? : String,
 ) -> Model {
   let task = match task {
     Some(v) => v
@@ -171,25 +386,46 @@ fn with_model(
     Some(v) => v
     None => m.refresh_tick
   }
-  { task, kb_path, offline_fake, output, last_exit, last_status, refresh_tick, }
+  let state = match state {
+    Some(v) => v
+    None => m.state
+  }
+  let tray_mode = match tray_mode {
+    Some(v) => v
+    None => m.tray_mode
+  }
+  {
+    task,
+    kb_path,
+    offline_fake,
+    output,
+    last_exit,
+    last_status,
+    refresh_tick,
+    state,
+    tray_mode,
+  }
 }
 
 ///|
 pub fn Model::new() -> Model {
   let kb = resolve_kb_path()
-  let kb_shown = if kb.is_empty() { "" } else { kb }
+  let (state, tray_mode) = load_ui_settings()
   {
     task: "Say hello in one short sentence, then finish with done \"ok\".",
-    kb_path: kb_shown,
+    kb_path: kb,
     offline_fake: true,
     output: "Welcome to kb (Klein Bottle).\n\n" +
     "- The UI is built with MoUI + Skia and runs on Windows, macOS and Linux.\n" +
     "- Only DeepSeek and the offline fake provider are enabled in kb.\n" +
     "- This panel runs `kb run` in dry-run mode: it never injects mouse or keyboard input.\n" +
-    "- Keep the offline demo checked to use fake:demo (no API key, no cost).\n",
+    "- Keep the offline demo checked to use fake:demo (no API key, no cost).\n" +
+    "- Logo states: Idle / Listening / Thinking / Working / Paused / Can't find Search / Done.\n",
     last_exit: 0,
     last_status: "Ready",
     refresh_tick: 0,
+    state,
+    tray_mode,
   }
 }
 
@@ -212,11 +448,14 @@ fn run_task(model : Model) -> Model {
     "deepseek:deepseek-flash"
   }
   if kb.is_empty() {
+    sync_tray(SearchError, model.tray_mode)
+    save_ui_settings(SearchError, model.tray_mode)
     return with_model(
       model,
       output="kb CLI not found.\n\nBuild the CLI first (moon build src/cmd/main) or set KB_CLI / the CLI path field.\n",
       last_exit=127,
       last_status="kb CLI missing",
+      state=SearchError,
     )
   }
   let out = run_kb_ffi(
@@ -244,12 +483,16 @@ fn run_task(model : Model) -> Model {
     "[exit code " +
     code.to_string() +
     "]\n"
+  let next_state = if code == 0 { Done } else { SearchError }
+  sync_tray(next_state, model.tray_mode)
+  save_ui_settings(next_state, model.tray_mode)
   with_model(
     model,
     kb_path=kb,
     output=body,
     last_exit=code,
     last_status=if code == 0 { "Run finished" } else { "Run failed" },
+    state=next_state,
   )
 }
 
@@ -272,59 +515,246 @@ pub fn update(model : Model, msg : Msg) -> Model {
     ClearOutput =>
       with_model(model, output="", last_status="Output cleared", last_exit=0)
     SetOutput(s) => with_model(model, output=s)
+    SetState(st) => {
+      sync_tray(st, model.tray_mode)
+      save_ui_settings(st, model.tray_mode)
+      with_model(model, state=st, last_status="State set to " + state_label(st))
+    }
+    SetTrayMode(mode) => {
+      let m = if mode == "off" || mode == "classic" || mode == "state" {
+        mode
+      } else {
+        "state"
+      }
+      sync_tray(model.state, m)
+      save_ui_settings(model.state, m)
+      with_model(model, tray_mode=m, last_status="Tray icon: " + m)
+    }
+    ToggleTray(v) => {
+      let m = if v {
+        if model.tray_mode == "off" {
+          "state"
+        } else {
+          model.tray_mode
+        }
+      } else {
+        "off"
+      }
+      sync_tray(model.state, m)
+      save_ui_settings(model.state, m)
+      with_model(model, tray_mode=m, last_status="Tray icon: " + m)
+    }
   }
 }
 
 ///|
-fn draw_logo(ctx : @paint.PaintContext, rect : @core.Rect) -> Unit {
-  let ox = rect.origin.x
-  let oy = rect.origin.y
-  let w = rect.size.width
-  let h = rect.size.height
-  let bg_rect = @core.Rect::new(x=ox, y=oy, width=w, height=h)
-  let bg = @core.Brush::linear_gradient(
-    start=@core.Point::new(x=ox, y=oy),
-    end=@core.Point::new(x=ox + w, y=oy + h),
-    start_color=@core.Color::rgba(r=0.16, g=0.27, b=0.50),
-    end_color=@core.Color::rgba(r=0.06, g=0.10, b=0.22),
+fn rp(rect : @core.Rect, x : Double, y : Double) -> @core.Point {
+  @core.Point::new(
+    x=rect.origin.x + rect.size.width * x,
+    y=rect.origin.y + rect.size.height * y,
   )
-  @paint.fill_rounded_rect(
-    ctx,
-    @core.RoundedRect::new(rect=bg_rect, radius=24.0),
-    bg,
-  )
-  // A Klein-bottle / figure-eight loop drawn with cubic Béziers.
+}
+
+///|
+fn droplet_verbs(rect : @core.Rect, scale : Double) -> Array[@core.PathVerb] {
+  let cx = 0.55
+  let cy = 0.60
   let p = fn(x : Double, y : Double) {
-    @core.Point::new(x=ox + w * x, y=oy + h * y)
+    rp(rect, cx + (x - cx) * scale, cy + (y - cy) * scale)
   }
-  let verbs : Array[@core.PathVerb] = [
-    @core.PathVerb::MoveTo(p(0.22, 0.52)),
-    @core.PathVerb::CubicTo(p(0.22, 0.24), p(0.43, 0.20), p(0.50, 0.50)),
-    @core.PathVerb::CubicTo(p(0.57, 0.78), p(0.78, 0.74), p(0.78, 0.48)),
-    @core.PathVerb::CubicTo(p(0.78, 0.24), p(0.60, 0.20), p(0.50, 0.36)),
-    @core.PathVerb::CubicTo(p(0.40, 0.52), p(0.28, 0.62), p(0.20, 0.56)),
+  [
+    @core.PathVerb::MoveTo(p(0.28, 0.14)),
+    @core.PathVerb::CubicTo(p(0.40, 0.29), p(0.79, 0.38), p(0.79, 0.61)),
+    @core.PathVerb::CubicTo(p(0.79, 0.78), p(0.68, 0.88), p(0.55, 0.88)),
+    @core.PathVerb::CubicTo(p(0.42, 0.88), p(0.31, 0.78), p(0.31, 0.61)),
+    @core.PathVerb::CubicTo(p(0.31, 0.43), p(0.31, 0.28), p(0.28, 0.14)),
+    @core.PathVerb::Close,
   ]
-  let klein_loop = @core.PathSpec::new(
-    verbs~,
-    stroke=Some(@core.Brush::solid(@core.Color::rgba(r=1.0, g=0.83, b=0.40))),
-    stroke_width=7.0,
-    stroke_cap=Some(@core.StrokeCap::Round),
-    stroke_join=Some(@core.StrokeJoin::Round),
-  )
-  @paint.draw_path(ctx, klein_loop)
+}
+
+///|
+fn circle_verbs(cx : Double, cy : Double, r : Double) -> Array[@core.PathVerb] {
+  let k = 0.5522847498307936 * r
+  [
+    @core.PathVerb::MoveTo(@core.Point::new(x=cx, y=cy - r)),
+    @core.PathVerb::CubicTo(
+      @core.Point::new(x=cx + k, y=cy - r),
+      @core.Point::new(x=cx + r, y=cy - k),
+      @core.Point::new(x=cx + r, y=cy),
+    ),
+    @core.PathVerb::CubicTo(
+      @core.Point::new(x=cx + r, y=cy + k),
+      @core.Point::new(x=cx + k, y=cy + r),
+      @core.Point::new(x=cx, y=cy + r),
+    ),
+    @core.PathVerb::CubicTo(
+      @core.Point::new(x=cx - k, y=cy + r),
+      @core.Point::new(x=cx - r, y=cy + k),
+      @core.Point::new(x=cx - r, y=cy),
+    ),
+    @core.PathVerb::CubicTo(
+      @core.Point::new(x=cx - r, y=cy - k),
+      @core.Point::new(x=cx - k, y=cy - r),
+      @core.Point::new(x=cx, y=cy - r),
+    ),
+    @core.PathVerb::Close,
+  ]
+}
+
+///|
+fn solid(c : @core.Color) -> @core.Brush {
+  @core.Brush::solid(c)
+}
+
+///|
+fn fill_round_rect(
+  ctx : @paint.PaintContext,
+  rect : @core.Rect,
+  x : Double,
+  y : Double,
+  w : Double,
+  h : Double,
+  r : Double,
+  color : @core.Color,
+) -> Unit {
+  let d = if rect.size.width < rect.size.height {
+    rect.size.width
+  } else {
+    rect.size.height
+  }
   @paint.fill_rounded_rect(
     ctx,
     @core.RoundedRect::new(
       rect=@core.Rect::new(
-        x=ox + w * 0.69,
-        y=oy + h * 0.70,
-        width=w * 0.15,
-        height=h * 0.15,
+        x=rect.origin.x + rect.size.width * x,
+        y=rect.origin.y + rect.size.height * y,
+        width=rect.size.width * w,
+        height=rect.size.height * h,
       ),
-      radius=w * 0.075,
+      radius=r * d,
     ),
-    @core.Brush::solid(@core.Color::rgba(r=0.98, g=0.45, b=0.34)),
+    solid(color),
   )
+}
+
+///|
+fn draw_state_logo(
+  ctx : @paint.PaintContext,
+  rect : @core.Rect,
+  state : KbState,
+) -> Unit {
+  let base = state_base_color(state)
+  let d = if rect.size.width < rect.size.height {
+    rect.size.width
+  } else {
+    rect.size.height
+  }
+  // soft glow
+  let glow = @core.PathSpec::new(
+    verbs=droplet_verbs(rect, 1.12),
+    fill=Some(solid(base.with_alpha(0.22))),
+  )
+  @paint.draw_path(ctx, glow)
+  // listening rings behind the droplet
+  if state_key(state) == "listening" {
+    let center = rp(rect, 0.55, 0.61)
+    let ring1 = @core.PathSpec::new(
+      verbs=circle_verbs(center.x, center.y, 0.43 * d),
+      stroke=Some(solid(base.with_alpha(0.55))),
+      stroke_width=0.022 * d,
+    )
+    @paint.draw_path(ctx, ring1)
+    let ring2 = @core.PathSpec::new(
+      verbs=circle_verbs(center.x, center.y, 0.52 * d),
+      stroke=Some(solid(base.with_alpha(0.28))),
+      stroke_width=0.018 * d,
+    )
+    @paint.draw_path(ctx, ring2)
+  }
+  // droplet with vertical gradient
+  let light = @core.Color::rgba(
+    r=base.r + (1.0 - base.r) * 0.28,
+    g=base.g + (1.0 - base.g) * 0.28,
+    b=base.b + (1.0 - base.b) * 0.28,
+  )
+  let dark = @core.Color::rgba(
+    r=base.r * 0.80,
+    g=base.g * 0.80,
+    b=base.b * 0.80,
+  )
+  let fill = @core.Brush::linear_gradient(
+    start=rp(rect, 0.45, 0.25),
+    end=rp(rect, 0.60, 0.90),
+    start_color=light,
+    end_color=dark,
+  )
+  let body = @core.PathSpec::new(
+    verbs=droplet_verbs(rect, 1.0),
+    fill=Some(fill),
+  )
+  @paint.draw_path(ctx, body)
+  // default shine
+  let shine_center = rp(rect, 0.44, 0.46)
+  let shine = @core.PathSpec::new(
+    verbs=circle_verbs(shine_center.x, shine_center.y, 0.035 * d),
+    fill=Some(solid(@core.Color::white().with_alpha(0.36))),
+  )
+  @paint.draw_path(ctx, shine)
+  let white = @core.Color::white().with_alpha(0.94)
+  match state {
+    Idle => ()
+    Listening => {
+      let c = rp(rect, 0.55, 0.64)
+      let dot = @core.PathSpec::new(
+        verbs=circle_verbs(c.x, c.y, 0.04 * d),
+        fill=Some(solid(@core.Color::white().with_alpha(0.86))),
+      )
+      @paint.draw_path(ctx, dot)
+    }
+    Thinking => {
+      // white crescent shimmer
+      let c1 = rp(rect, 0.55, 0.645)
+      let moon = @core.PathSpec::new(
+        verbs=circle_verbs(c1.x, c1.y, 0.105 * d),
+        fill=Some(solid(@core.Color::white().with_alpha(0.92))),
+      )
+      @paint.draw_path(ctx, moon)
+      let c2 = rp(rect, 0.585, 0.605)
+      let cut = @core.PathSpec::new(
+        verbs=circle_verbs(c2.x, c2.y, 0.085 * d),
+        fill=Some(solid(base)),
+      )
+      @paint.draw_path(ctx, cut)
+    }
+    Working => fill_round_rect(ctx, rect, 0.455, 0.615, 0.19, 0.06, 0.03, white)
+    Paused => {
+      fill_round_rect(ctx, rect, 0.455, 0.52, 0.055, 0.22, 0.025, white)
+      fill_round_rect(ctx, rect, 0.59, 0.52, 0.055, 0.22, 0.025, white)
+    }
+    SearchError => {
+      fill_round_rect(ctx, rect, 0.522, 0.47, 0.056, 0.195, 0.028, white)
+      let c = rp(rect, 0.55, 0.75)
+      let dot = @core.PathSpec::new(
+        verbs=circle_verbs(c.x, c.y, 0.035 * d),
+        fill=Some(solid(white)),
+      )
+      @paint.draw_path(ctx, dot)
+    }
+    Done => {
+      let check = @core.PathSpec::new(
+        verbs=[
+          @core.PathVerb::MoveTo(rp(rect, 0.445, 0.645)),
+          @core.PathVerb::LineTo(rp(rect, 0.525, 0.725)),
+          @core.PathVerb::LineTo(rp(rect, 0.665, 0.555)),
+        ],
+        stroke=Some(solid(white)),
+        stroke_width=0.06 * d,
+        stroke_cap=Some(@core.StrokeCap::Round),
+        stroke_join=Some(@core.StrokeJoin::Round),
+      )
+      @paint.draw_path(ctx, check)
+    }
+  }
 }
 
 ///|
@@ -343,6 +773,15 @@ fn left_caption(s : String, width : Double, wrap : Bool) -> @moui.View[Msg] {
 }
 
 ///|
+fn state_icon(state : KbState, size : Double) -> @moui.View[Msg] {
+  @views.canvas(
+    measure=fn(_c) { @core.Size::new(width=size, height=size) },
+    draw=fn(ctx, rect) { draw_state_logo(ctx, rect, state) },
+    semantics_label="kb " + state_label(state) + " logo",
+  )
+}
+
+///|
 pub fn view(model : Model) -> @moui.View[Msg] {
   let provider = configured_provider()
   let allowed = provider_allowed(provider)
@@ -352,11 +791,7 @@ pub fn view(model : Model) -> @moui.View[Msg] {
   let kb_found = !model.kb_path.is_empty()
   let _ = model.refresh_tick
 
-  let logo : @moui.View[Msg] = @views.canvas(
-    measure=fn(_c) { @core.Size::new(width=104.0, height=104.0) },
-    draw=fn(ctx, rect) { draw_logo(ctx, rect) },
-    semantics_label="kb Klein Bottle logo",
-  )
+  let logo : @moui.View[Msg] = state_icon(model.state, 104.0)
   let title_col : @moui.View[Msg] = @views.column(
     [
       left_title("kb  (Klein Bottle)"),
@@ -373,6 +808,10 @@ pub fn view(model : Model) -> @moui.View[Msg] {
   let badges : @moui.View[Msg] = @views.wrap(
     [
       @views.badge(
+        "State: " + state_label(model.state) + " — " + state_desc(model.state),
+        tone=state_tone(model.state),
+      ),
+      @views.badge(
         "Provider lock: DeepSeek + fake only",
         tone=@views.BadgeTone::Success,
       ),
@@ -381,7 +820,7 @@ pub fn view(model : Model) -> @moui.View[Msg] {
         tone=@views.BadgeTone::Warning,
       ),
       @views.badge("Platform: " + platform, tone=@views.BadgeTone::Neutral),
-      @views.badge("v0.1.1", tone=@views.BadgeTone::Accent),
+      @views.badge("v0.2.0", tone=@views.BadgeTone::Accent),
     ],
     width=840.0,
     spacing=8.0,
@@ -464,6 +903,94 @@ pub fn view(model : Model) -> @moui.View[Msg] {
     padding=20.0,
   )
 
+  // Skydive-style state logos: 7 cards in a row + tray icon settings.
+  let state_cards : Array[@moui.View[Msg]] = []
+  for st in all_states() {
+    let current = state_key(st) == state_key(model.state)
+    let st_click = st
+    let tail = if current {
+      @views.badge("Current", tone=@views.BadgeTone::Success)
+    } else {
+      @views.button(
+        "Use",
+        on_click=SetState(st_click),
+        variant=@views.ButtonVariant::Outline,
+        size=@views.ButtonSize::Small,
+      )
+    }
+    let card_content : @moui.View[Msg] = @views.column(
+      [
+        state_icon(st, 54.0),
+        left_text(state_label(st), 90.0, true),
+        left_caption(state_desc(st), 90.0, true),
+        tail,
+      ],
+      spacing=3.0,
+      align=@views.CrossAlign::Center,
+    )
+    state_cards.push(@views.card(card_content, width=106.0, padding=8.0))
+  }
+  let states_wrap : @moui.View[Msg] = @views.wrap(
+    state_cards,
+    width=800.0,
+    spacing=6.0,
+    row_spacing=8.0,
+  )
+  let tray_on = model.tray_mode != "off"
+  let follow_variant = if model.tray_mode == "state" {
+    @views.ButtonVariant::Primary
+  } else {
+    @views.ButtonVariant::Outline
+  }
+  let classic_variant = if model.tray_mode == "classic" {
+    @views.ButtonVariant::Primary
+  } else {
+    @views.ButtonVariant::Outline
+  }
+  let states_card : @moui.View[Msg] = @views.card(
+    @views.column(
+      [
+        left_title("Logo states & small tray icon"),
+        left_caption(
+          "Skydive-style kb states: a finished run switches the header and tray icon to Done or Can't find Search; click Use to preview any state (Idle, Listening, Thinking, Working, Paused, Can't find Search, Done) in the header and tray icon.",
+          800.0, true,
+        ),
+        states_wrap,
+        @views.divider(),
+        left_title("Small icon settings"),
+        left_caption(
+          "The kb icon in the Windows notification area can follow the current state logo or stay on the classic Klein Bottle logo. Left-click it to bring kb to front; right-click for Open kb / Exit.",
+          800.0, true,
+        ),
+        @views.row(
+          [
+            @views.checkbox("Show kb tray icon", checked=tray_on, on_change=fn(
+              v,
+            ) {
+              ToggleTray(v)
+            }),
+            @views.button(
+              "Tray: follow state",
+              on_click=SetTrayMode("state"),
+              variant=follow_variant,
+            ),
+            @views.button(
+              "Tray: classic logo",
+              on_click=SetTrayMode("classic"),
+              variant=classic_variant,
+            ),
+          ],
+          spacing=10.0,
+        ),
+        left_caption(tray_status_ref.val, 800.0, true),
+      ],
+      spacing=8.0,
+      align=@views.CrossAlign::Start,
+    ),
+    width=840.0,
+    padding=20.0,
+  )
+
   let task_card : @moui.View[Msg] = @views.card(
     @views.column(
       [
@@ -531,7 +1058,7 @@ pub fn view(model : Model) -> @moui.View[Msg] {
         @views.text_area(
           model.output,
           on_input=fn(s) { SetOutput(s) },
-          lines=14,
+          lines=13,
           variant=@views.TextFieldVariant::Plain,
           width=800.0,
         ),
@@ -549,7 +1076,7 @@ pub fn view(model : Model) -> @moui.View[Msg] {
   )
 
   let content : @moui.View[Msg] = @views.column(
-    [header, badges, status_card, task_card, output_card, footer],
+    [header, badges, status_card, states_card, task_card, output_card, footer],
     spacing=14.0,
     align=@views.CrossAlign::Start,
   )
