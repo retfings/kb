@@ -2,8 +2,14 @@
 /// Realtime WebSocket provider adapters used as streaming planner backends.
 /// Implemented protocols:
 /// - Gemini Live (BidiGenerateContent): setup + clientContent JSON frames
-/// - OpenAI Realtime / Qwen Omni Realtime (Realtime event protocol):
-///   session.update, conversation.item.create, response.create, text deltas
+///   (Gemini Live / Gemini 3.8 Live)
+/// - OpenAI Realtime event protocol: OpenAI Realtime, Qwen Omni Realtime,
+///   Grok Voice 3.0 (OpenAI-compatible endpoint), Nova 2 Sonic via an
+///   OpenAI-Realtime-compatible gateway (LiteLLM), and Azure Voice Live.
+/// - GPT-Live (`/v1/live/sessions`): session.start + instructions/commentary
+///   append + silence audio + output transcript deltas (realtime_openai_live.mbt)
+/// - Doubao Seed Realtime 1.0 (realtime_doubao.mbt)
+/// - Baidu RTC 大模型实时互动 text-prefix WebSocket protocol (realtime_baidu.mbt)
 ///
 /// A session takes the planner messages (system instructions + latest user
 /// context) and an optional screenshot, sends one turn as text + inline image,
@@ -73,7 +79,19 @@ fn rt_error_message(j : Json) -> String? {
             None => Some("realtime API error")
           }
       }
-    None => None
+    None =>
+      match rt_str(j, "error") {
+        Some(s) => Some(s)
+        None =>
+          if rt_str(j, "type") == Some("error") {
+            match rt_str(j, "message") {
+              Some(m) => Some(m)
+              None => Some("realtime API error")
+            }
+          } else {
+            None
+          }
+      }
   }
 }
 
@@ -135,14 +153,52 @@ fn rt_make_url(p : RealtimeProvider, key : String) -> String {
     None => ()
   }
   let base = trim_str(p.base_url)
+  let sep = if base.contains("?") { "&" } else { "?" }
   match p.protocol {
-    GeminiLive => base + "?key=" + rt_url_encode(key)
+    GeminiLive => base + sep + "key=" + rt_url_encode(key)
     OpenAIRealtime | QwenRealtime =>
-      base +
-      (if base.contains("?") { "&" } else { "?" }) +
-      "model=" +
-      rt_url_encode(p.model)
+      base + sep + "model=" + rt_url_encode(p.model)
+    AzureVoiceLive => {
+      let api_version = env_first_nonempty(
+        ["KB_AZURE_VOICE_LIVE_API_VERSION"],
+        "2026-04-10",
+      )
+      let mut url = base
+      if !url.contains("api-version=") {
+        url = url +
+          (if url.contains("?") { "&" } else { "?" }) +
+          "api-version=" +
+          rt_url_encode(api_version)
+      }
+      if !url.contains("model=") {
+        url = url +
+          (if url.contains("?") { "&" } else { "?" }) +
+          "model=" +
+          rt_url_encode(p.model)
+      }
+      url
+    }
+    OpenAILive => base
+    DoubaoRealtime => base
+    BaiduRealtime => base
   }
+}
+
+///|
+/// Base64 of `n` zero bytes (e.g. silent PCM16 audio frames) without allocating.
+fn rt_zero_bytes_b64(n : Int32) -> String {
+  let groups = n / 3
+  let rem = n % 3
+  let sb = StringBuilder()
+  for _ in 0..<groups {
+    sb.write_string("AAAA")
+  }
+  if rem == 1 {
+    sb.write_string("AA==")
+  } else if rem == 2 {
+    sb.write_string("AAA=")
+  }
+  sb.to_string()
 }
 
 ///|
@@ -173,25 +229,51 @@ async fn rt_emit(
 }
 
 ///|
-async fn rt_recv_json(
+/// Receive one WebSocket text frame, or None when the timeout expires.
+async fn rt_recv_text_opt(
   conn : @websocket.Conn,
   timeout_ms : Int32,
-) -> Result[Json, ProviderErrorInfo] {
+) -> Result[String?, ProviderErrorInfo] {
   let msg_opt = @async.with_timeout_opt(timeout_ms, () => conn.recv()) catch {
     e => return Err(rt_err("realtime receive failed: " + e.to_string()))
   }
   let msg = match msg_opt {
     Some(m) => m
-    None => return Err(rt_err("realtime receive timed out"))
+    None => return Ok(None)
   }
   let text = msg.read_all().text() catch {
       e =>
         return Err(rt_err("realtime message decode failed: " + e.to_string()))
     }
+  Ok(Some(text))
+}
+
+///|
+async fn rt_recv_json_opt(
+  conn : @websocket.Conn,
+  timeout_ms : Int32,
+) -> Result[Json?, ProviderErrorInfo] {
+  let text = match rt_recv_text_opt(conn, timeout_ms) {
+    Ok(Some(t)) => t
+    Ok(None) => return Ok(None)
+    Err(e) => return Err(e)
+  }
   let parsed = @json.parse(text[:]) catch {
     _ => return Err(rt_err("realtime server sent invalid JSON"))
   }
-  Ok(parsed)
+  Ok(Some(parsed))
+}
+
+///|
+async fn rt_recv_json(
+  conn : @websocket.Conn,
+  timeout_ms : Int32,
+) -> Result[Json, ProviderErrorInfo] {
+  match rt_recv_json_opt(conn, timeout_ms) {
+    Ok(Some(j)) => Ok(j)
+    Ok(None) => Err(rt_err("realtime receive timed out"))
+    Err(e) => Err(e)
+  }
 }
 
 ///|
@@ -322,7 +404,7 @@ async fn rt_openai_turn(
   on_chunk : async (String) -> Unit,
 ) -> Result[Unit, ProviderErrorInfo] {
   let session : Map[String, Json] = match p.protocol {
-    QwenRealtime =>
+    QwenRealtime | AzureVoiceLive =>
       {
         "modalities": Json::array([Json::string("text")]),
         "instructions": Json::string(sys),
@@ -459,18 +541,17 @@ async fn realtime_stream(
   let _ = max_tokens
   timing.request_start = now_s()
   let key = match p.api_key {
-    Some(k) =>
-      if trim_str(k).is_empty() {
+    Some(k) => trim_str(k)
+    None => ""
+  }
+  match p.protocol {
+    BaiduRealtime => ()
+    _ =>
+      if key.is_empty() {
         return Err(
           rt_err("no API key for \{p.name} (set the provider key env var)"),
         )
-      } else {
-        trim_str(k)
       }
-    None =>
-      return Err(
-        rt_err("no API key for \{p.name} (set the provider key env var)"),
-      )
   }
   let sys = rt_join_role(messages, "system")
   let user = rt_last_user_text(messages)
@@ -479,8 +560,11 @@ async fn realtime_stream(
   }
   let url = rt_make_url(p, key)
   let headers : Map[@http.CaseInsensitiveString, String] = match p.protocol {
-    GeminiLive => Map([])
-    OpenAIRealtime | QwenRealtime => { "authorization": "Bearer " + key }
+    GeminiLive | BaiduRealtime => Map([])
+    DoubaoRealtime => { "X-Api-Key": key }
+    AzureVoiceLive => { "api-key": key }
+    OpenAIRealtime | QwenRealtime | OpenAILive =>
+      { "authorization": "Bearer " + key }
   }
   let conn = @websocket.connect(url, headers~) catch {
     e =>
@@ -495,8 +579,13 @@ async fn realtime_stream(
   timing.headers_at = Some(now_s())
   let res = match p.protocol {
     GeminiLive => rt_gemini_turn(conn, p, sys, user, frame, timing, on_chunk)
-    OpenAIRealtime | QwenRealtime =>
+    OpenAIRealtime | QwenRealtime | AzureVoiceLive =>
       rt_openai_turn(conn, p, sys, user, frame, timing, on_chunk)
+    OpenAILive =>
+      rt_openai_live_turn(conn, p, sys, user, frame, timing, on_chunk)
+    DoubaoRealtime =>
+      rt_doubao_turn(conn, p, sys, user, frame, timing, on_chunk)
+    BaiduRealtime => rt_baidu_turn(conn, p, sys, user, frame, timing, on_chunk)
   }
   match res {
     Ok(_) => {

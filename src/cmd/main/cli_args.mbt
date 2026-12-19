@@ -132,6 +132,10 @@ fn print_providers() -> Unit {
   println("    fake:<name>        offline scripted provider")
   println("  disabled (to prevent unexpected LLM charges):")
   println("    " + @kb.disabled_vendors_note)
+  println("")
+  for line in @kb.realtime_catalog_lines() {
+    println(line)
+  }
 }
 
 ///|

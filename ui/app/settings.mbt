@@ -114,7 +114,9 @@ fn configured_provider() -> String {
 fn provider_allowed(provider : String) -> Bool {
   [
     "deepseek", "openai", "qwen", "doubao", "zhipu", "moonshot", "gemini", "openai-compatible",
-    "gemini-live", "openai-realtime", "qwen-realtime", "fake",
+    "gemini-live", "gemini-3.8-live", "openai-realtime", "openai-live", "qwen-realtime",
+    "grok-voice", "nova-sonic", "azure-voice-live", "doubao-realtime", "baidu-realtime",
+    "fake",
   ].contains(provider_vendor(provider))
 }
 
@@ -160,12 +162,27 @@ fn provider_has_key(provider : String) -> Bool {
     "fake" => true
     "deepseek" => any_env(["DEEPSEEK_API_KEY", "KB_DEEPSEEK_API_KEY"])
     "qwen" | "qwen-realtime" => any_env(["DASHSCOPE_API_KEY", "QWEN_API_KEY"])
-    "openai" | "openai-realtime" => env_nonempty("OPENAI_API_KEY")
-    "gemini" | "gemini-live" => any_env(["GEMINI_API_KEY", "GOOGLE_API_KEY"])
+    "openai" | "openai-realtime" | "openai-live" =>
+      any_env(["OPENAI_API_KEY", "KB_API_KEY"])
+    "gemini" | "gemini-live" | "gemini-3.8-live" =>
+      any_env(["GEMINI_API_KEY", "GOOGLE_API_KEY"])
     "doubao" => any_env(["ARK_API_KEY", "DOUBAO_API_KEY"])
     "zhipu" => any_env(["ZHIPU_API_KEY", "GLM_API_KEY"])
     "moonshot" => any_env(["MOONSHOT_API_KEY", "KIMI_API_KEY"])
     "openai-compatible" => any_env(["KB_API_KEY", "OPENAI_API_KEY"])
+    "grok-voice" => any_env(["XAI_API_KEY", "GROK_API_KEY", "KB_API_KEY"])
+    "nova-sonic" =>
+      any_env(["KB_NOVA_SONIC_API_KEY", "LITELLM_API_KEY", "KB_API_KEY"])
+    "azure-voice-live" =>
+      any_env([
+        "AZURE_VOICE_LIVE_API_KEY", "AZURE_SPEECH_KEY", "AZURE_OPENAI_API_KEY", "KB_API_KEY",
+      ])
+    "doubao-realtime" =>
+      any_env(["DOUBAO_REALTIME_API_KEY", "VOLC_SPEECH_API_KEY", "KB_API_KEY"])
+    "baidu-realtime" =>
+      any_env([
+        "KB_BAIDU_REALTIME_URL", "BAIDU_RTC_AK", "BAIDU_RTC_TOKEN", "KB_API_KEY",
+      ])
     _ => false
   }
 }

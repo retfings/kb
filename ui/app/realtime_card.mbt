@@ -88,7 +88,7 @@ fn realtime_card(model : Model) -> @moui.View[Msg] {
         @views.text_field(
           rt.provider_input,
           on_input=fn(s) { SetProviderInput(s) },
-          placeholder="vendor:model e.g. deepseek:deepseek-flash / qwen:qwen3.5-plus / gemini-live:gemini-live-1 / fake:demo",
+          placeholder="vendor:model e.g. deepseek:deepseek-flash / qwen-realtime:qwen3.8-omni-flash-realtime / gemini-3.8-live / openai-live:gpt-live-1.2 / grok-voice:grok-voice-3.0 / fake:demo",
           variant=@views.TextFieldVariant::Plain,
           width=620.0,
         ),

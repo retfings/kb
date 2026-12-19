@@ -9,7 +9,7 @@
 
 ## 供应商抽象层（Provider Registry）
 
-`kb 0.4.0` 把原先硬编码的 DeepSeek-only provider 重构成声明式注册表（`src/providers_registry.mbt`）+ 两个统一适配器（`src/chat_provider.mbt` 的 Chat Completions 流式 SSE / fake、`src/realtime_provider.mbt` 的 Realtime WebSocket）+ fake provider。新增厂商通常只需在注册表加一条 preset；只有出现全新协议时才需要新 adapter。
+`kb 0.4.0` 把原先硬编码的 DeepSeek-only provider 重构成声明式注册表（`src/providers_registry.mbt`）+ 统一适配器（`src/chat_provider.mbt` 的 Chat Completions 流式 SSE / fake；`src/realtime_provider.mbt` + `realtime_openai_live.mbt` / `realtime_doubao.mbt` / `realtime_baidu.mbt` 的实时 WebSocket 协议）+ fake provider。新增厂商通常只需在注册表加一条 preset；只有出现全新协议时才需要新 adapter。`kb providers` 和 `kb doctor` 会打印完整的实时模型能力目录。
 
 ### Chat / 视觉模型（OpenAI Chat Completions 兼容，SSE 流式）
 
@@ -25,17 +25,38 @@
 | `openai-compatible:<model>` | `KB_API_KEY` / `OPENAI_API_KEY` | 由 `KB_BASE_URL` / `KB_PROVIDER_BASE_URL` 指定 | 需显式指定（可接 Ollama/vLLM/自建网关等本地或兼容服务） |
 | `fake:demo` / `fake:<name>` | 不需要 | — | 离线脚本 provider，不联网、无费用 |
 
-### Realtime WebSocket 模型（文本+截图流式规划）
+### Realtime / Live 模型（8 家产品全部接入，文本+截图流式规划）
 
-| provider 写法 | 协议 adapter | API Key 环境变量 | 默认端点 | 默认模型 |
-|---|---|---|---|---|
-| `gemini-live:<model>` | Gemini Live `BidiGenerateContent`（setup / clientContent / serverContent） | `GEMINI_API_KEY` / `GOOGLE_API_KEY` | `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` | `gemini-live-1` |
-| `openai-realtime:<model>` | OpenAI Realtime 事件协议（session.update / conversation.item.create / response.create / response.output_text.delta） | `OPENAI_API_KEY` / `KB_API_KEY` | `wss://api.openai.com/v1/realtime` | `gpt-realtime-2.1-mini` |
-| `qwen-realtime:<model>` | Qwen Omni Realtime WebSocket（与 OpenAI Realtime 事件协议兼容的文本模式） | `DASHSCOPE_API_KEY` / `QWEN_API_KEY` / `KB_API_KEY` | `wss://dashscope.aliyuncs.com/api-ws/v1/realtime` | `qwen3.8-omni-flash-realtime` |
+| 产品 | kb provider | 协议 adapter | API Key 环境变量 | 默认端点 | 默认模型 |
+|---|---|---|---|---|---|
+| GPT-Live-1.2 | `openai-live:<model>` | OpenAI GPT-Live `/v1/live/sessions`（`session.start` → `instructions.append` → `commentary.append` → `output_transcript.delta`） | `OPENAI_API_KEY` / `KB_API_KEY` | `wss://api.openai.com/v1/live/sessions` | `gpt-live-1.2` |
+| Gemini 3.8 Live | `gemini-3.8-live` | Gemini Live `BidiGenerateContent`（setup / clientContent / serverContent） | `GEMINI_API_KEY` / `GOOGLE_API_KEY` / `KB_API_KEY` | `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` | `gemini-3.8-live` |
+| Grok Voice 3.0 | `grok-voice:<model>` | OpenAI Realtime 兼容事件协议 | `XAI_API_KEY` / `GROK_API_KEY` / `KB_API_KEY` | `wss://api.grok.com/v1/realtime` | `grok-voice-3.0` |
+| Amazon Nova 2 Sonic | `nova-sonic:<model>` | OpenAI Realtime 兼容网关（LiteLLM `/v1/realtime`；Bedrock 原生是 HTTP/2 EventStream + SigV4） | `KB_NOVA_SONIC_API_KEY` / `LITELLM_API_KEY` / `KB_API_KEY` | `KB_NOVA_SONIC_URL` / `KB_NOVA_REALTIME_URL`（需指向兼容网关） | `bedrock/amazon.nova-2-sonic-v1:0` |
+| Azure Voice Live | `azure-voice-live:<model>` | Azure Voice Live WebSocket（OpenAI Realtime 兼容事件；`api-key` header；`api-version=2026-04-10`） | `AZURE_VOICE_LIVE_API_KEY` / `AZURE_SPEECH_KEY` / `AZURE_OPENAI_API_KEY` / `KB_API_KEY` | `KB_AZURE_VOICE_LIVE_URL`，或由 `AZURE_VOICE_LIVE_RESOURCE` 构造 `wss://<resource>.services.ai.azure.com/voice-live/realtime` | `gpt-realtime` |
+| 豆包 Seed Realtime 1.0 | `doubao-realtime:<model>` | 豆包语音 JSON WebSocket（`session.create` + `input_image_buffer.append` + `input_audio_buffer.*` + `response.output_text.*`；`X-Api-Key` header；wire model `1.3.0.0`） | `DOUBAO_REALTIME_API_KEY` / `VOLC_SPEECH_API_KEY` / `KB_API_KEY` | `wss://openspeech.bytedance.com/api/v3/realtime` | `1.3.0.0` |
+| Qwen Omni Realtime | `qwen-realtime:<model>` | Qwen Omni Realtime WebSocket（OpenAI Realtime 兼容事件的 `modalities:["text"]` 变体） | `DASHSCOPE_API_KEY` / `QWEN_API_KEY` / `KB_API_KEY` | `wss://dashscope.aliyuncs.com/api-ws/v1/realtime` | `qwen3.8-omni-flash-realtime` |
+| 百度实时互动 | `baidu-realtime:<model>` | 百度 RTC 大模型实时互动 WebSocket 前缀协议（`[T]:` 文本、`[E]:[IMG]:` 图片分片、`[A]:` 最终回答） | `BAIDU_RTC_AK` + `BAIDU_RTC_SK`，或 `BAIDU_RTC_APP_ID` + `BAIDU_RTC_INSTANCE_ID` + `BAIDU_RTC_TOKEN` | `KB_BAIDU_REALTIME_URL`，或 `wss://rtc-aiotgw.exp.bcelive.com/v1/realtime?a=...` | `ernie-realtime`（展示名；模型/提示词在百度控制台互动应用配置） |
+| 既有别名 | `gemini-live:<model>` / `openai-realtime:<model>` | Gemini Live / OpenAI Realtime 事件协议 | 同 Gemini / OpenAI | 同 Gemini / OpenAI | `gemini-live-1` / `gpt-realtime-2.1-mini` |
 
-- Realtime adapter 使用 MoonBit 官方 `moonbitlang/async/websocket` 客户端，把 planner 的 system instructions、最新用户上下文和可选截图（Gemini `inlineData` / OpenAI-Qwen `input_image` data URL）作为一轮输入，流式接收文本 delta 并交给现有 `LineParser` 逐行执行命令；支持超时与错误提示。
-- 可用 `KB_REALTIME_URL=wss://...`（或 `ws://127.0.0.1:...` 测试 mock）覆盖端点。
-- **当前边界**：已实现 planner 所需的文本+截图实时流协议闭环；持续麦克风 PCM 上行、模型语音下行播放（全双工音频/视频）仍需接入音频采集/播放层（下一步计划用 `moon_cpal`/`moon_rodio` + VAD/Opus，见下）。
+**产品能力对照（来自 2026-12 产品表）**
+
+| 产品 | 实时语音 | 实时视频 | 全双工 | 工具调用 | kb 集成说明 |
+|---|---|---|---|---|---|
+| GPT-Live-1.2 | 支持 | 支持 | 支持 | 支持委派 | WebSocket planner 文本模式（`input` 文本历史 + 静音音频帧 + 转录 delta）；视频/图片走 WebRTC，WebSocket 文本模式暂不带图 |
+| Gemini 3.8 Live | 支持 | 支持 | 支持 | 支持 | `BidiGenerateContent` 文本 + `inlineData` 截图 |
+| Grok Voice 3.0 | 支持 | 未确认 | 支持语音流 | 支持 | OpenAI Realtime 兼容端点，文本 + `input_image` |
+| Amazon Nova 2 Sonic | 支持 | 未确认 | 支持 | 支持 | 通过 OpenAI-Realtime 兼容网关（LiteLLM，`model: bedrock/amazon.nova-2-sonic-v1:0`）接入文本 + `input_image` |
+| Azure Voice Live | 支持 | 视集成方案 | 视模型方案 | 支持 | Voice Live WebSocket，`api-key` header，文本 + `input_image` |
+| 豆包 Seed Realtime 1.0 | 支持 | 支持 | 支持 | 视版本 | 原生音频/视频驱动协议；planner 文本模式用 instructions + conversation context + 3×20ms 静音帧 commit + 截图 `input_image_buffer.append`（2 FPS 限制）；**原生全双工音频/视频链路仍需后续接入音频采集/播放层** |
+| Qwen Omni Realtime | 支持 | 支持 | 支持 | 支持 | 既有 `qwen-realtime` adapter |
+| 百度实时互动 | 支持 | 支持 | 视集成方案 | 支持 | `[T]:` 文本 + `[E]:[IMG]:` 图片 Base64 分片 + `[A]:` 最终回答；互动应用 prompt/model 在百度控制台配置 |
+
+- Realtime adapter 使用 MoonBit 官方 `moonbitlang/async/websocket` 客户端，把 planner 的 system instructions、最新用户上下文和可选截图作为一轮输入，流式接收文本 delta 并交给现有 `LineParser` 逐行执行命令；支持超时与错误提示。
+- 可用 `KB_REALTIME_URL=wss://...`（或 `ws://127.0.0.1:...` 测试 mock）统一覆盖任意实时 provider 的端点；各厂商也可用上表 `KB_*_URL` 环境变量覆盖。
+- GPT-Live 额外环境变量：`KB_OPENAI_LIVE_VOICE`（默认 `marin`）、`KB_OPENAI_LIVE_IDLE_MS`（转录静默结束阈值，默认 800）、`KB_OPENAI_LIVE_MAX_MS`（单轮上限，默认 20000）；Azure 可用 `KB_AZURE_VOICE_LIVE_API_VERSION`（默认 `2026-04-10`）；豆包可用 `KB_DOUBAO_REALTIME_VOICE`（默认 `zh_male_xiaotian_jupiter_bigtts`）；百度可用 `BAIDU_RTC_AUDIO_FORMAT`（默认 `raw16k`）。
+- `scripts/realtime_smoke.py` 用本地 mock WebSocket 验证上述全部 8 家产品（10 条协议路径：含既有别名）的握手、鉴权 header、session 配置、截图输入与流式文本回复，不访问外网、不需要真实 key。
+- **当前边界**：已实现 8 家实时产品在 planner 所需的文本+截图/文本模式协议闭环；持续麦克风 PCM 上行、模型语音下行播放（全双工音频/视频）仍需接入音频采集/播放层（下一步计划用 `moon_cpal`/`moon_rodio` + VAD/Opus，见下）。豆包 Seed Realtime 官方协议没有文本 query 事件，当前文本模式通过 instructions/context + 静音音频 commit 驱动，完整音视频全双工需音频层接入；Nova 2 Sonic 原生 Bedrock HTTP/2 EventStream + SigV4 需要兼容网关（LiteLLM / 自建代理），kb 直接走网关的 OpenAI Realtime 协议。
 
 ### 配置与安全
 
@@ -66,7 +87,7 @@
 - **真实屏幕捕获（社区库）**：`--capture` 每轮调用 `justjavac/screenshots`（Windows GDI BitBlt / macOS CoreGraphics / Linux X11）抓取整个虚拟桌面到临时 PNG，再用 `mizchi/image` 纯 MoonBit 解码 PNG、按 `--max-edge`（默认 1280）双线性缩放、按 `--jpeg-quality`（默认 70）编码 JPEG，删除临时文件后作为 data URL 发给规划模型。`--live` 会自动开启捕获。
 - **真实鼠标键盘注入（自实现 C FFI，Windows）**：`--live` 经交互确认（输入 `yes`，或 `--yes-live` 跳过）后，通过 `src/native_live.c` 调用 Win32 `SetCursorPos` / `SendInput` 执行移动、点击（左/右/中）、双击、拖拽、滚轮、组合键、Unicode 文本等；每条命令仍逐条经过安全门与风险确认，结束时释放仍按住的键和鼠标。`GetAsyncKeyState` 轮询实现 Esc 两次终止（每个事件前及等待期间每 50ms 检查）。
 - **实时语音与 Skydive 风格 Computer Use（0.4.0，Windows 优先）**：`kb-agent` 常驻会话进程（NDJSON stdio）、本地 `kb-voice`（Windows SAPI 中文离线识别，partial + final + 音量）、置顶点击穿透且不进入截图的 Companion Overlay、实时状态 Logo 流转、语音/打字同一会话、任务中改口（steering）、barge-in 打断、真实键鼠接管暂停、5 秒确认倒计时、`Ctrl+Shift+Space` 麦克风热键、`Esc×2`/托盘 Stop。详见 [`docs/REALTIME.md`](docs/REALTIME.md)。
-- **多供应商 + 实时流模型**：`providers_registry.mbt` 声明式注册 DeepSeek / Qwen / 豆包 / 智谱 / Moonshot / OpenAI / Gemini / openai-compatible（Chat SSE）与 `gemini-live` / `openai-realtime` / `qwen-realtime`（WebSocket 实时流协议），支持截图输入与流式文本/命令输出；`kb-agent` 内置模型切换、自动重试与真实屏幕/前台窗口查询（“我在哪个屏幕/窗口”本地秒回）。
+- **多供应商 + 实时流模型**：`providers_registry.mbt` 声明式注册 DeepSeek / Qwen / 豆包 / 智谱 / Moonshot / OpenAI / Gemini / openai-compatible（Chat SSE）与 8 家实时产品：GPT-Live-1.2（`openai-live`）、Gemini 3.8 Live（`gemini-3.8-live`）、Grok Voice 3.0（`grok-voice`）、Amazon Nova 2 Sonic（`nova-sonic`，经 OpenAI-Realtime 兼容网关）、Azure Voice Live（`azure-voice-live`）、豆包 Seed Realtime 1.0（`doubao-realtime`）、Qwen Omni Realtime（`qwen-realtime`）、百度实时互动（`baidu-realtime`），另保留 `gemini-live` / `openai-realtime` 别名；支持截图输入与流式文本/命令输出；`kb-agent` 内置模型切换、自动重试与真实屏幕/前台窗口查询（“我在哪个屏幕/窗口”本地秒回）。
 - **日志自动迭代与错误诊断**：`kb-agent` 把输入/输出事件写入 `%LOCALAPPDATA%\kb\logs\agent-<pid>.jsonl`；结构化错误带可执行 hint；UI 显示 Error/诊断面板，支持 `Copy diagnostics`（`justjavac/clipboard`）、`Dismiss`；`scripts/auto_iterate.py` 汇总 agent 日志与 CLI runs 生成 `runs/iteration_report.md` 用于下一轮迭代；瞬时模型错误自动退避重试最多 2 次并把反馈带入下一轮。
 
 **尚未移植 / 本构建明确不提供**（与 Freefall / Skydive 的差距）：
@@ -170,7 +191,7 @@
   - 共享引擎 helper 去重：`cmd/agent` 与 `brain` 共用 `join_recent_semicolon`、`make_turn_frame`、`make_turn_messages`、`provider_error_from_message`、`is_transient_error`（不再各写一份截图/上下文构建与瞬时错误判定）；agent 复用 `@kb.now_s()`；planner 用 `TurnFlags` + `dispatch_parsed` 合并流式与 flush 两段重复的命令分发；CLI 用 `finish_run` / `join_words` 合并重复收尾与拼词；UI 用 `key_status` / `any_env` / `provider_vendor` / `persist_tray` / `send_confirm` / `drain_proc_lines` 去重；realtime adapter 用 `rt_send` / `rt_emit` 统一发送与首 token 计时。
   - Provider 统一：vendor 能力改为注册表字段 `ProviderPreset.disable_thinking`（`chat_payload` / `provider_ping` 不再直接判断 `vendor == "deepseek"`）；Chat 流式错误文案改用 `p.name`；移除 `deepseek_ping` 别名（统一走 `provider_ping`）与 `blip_delay` 中的 DeepSeek 专用字符串判断；共享 `chat_headers`。
   - C FFI 去重：`ui/app/native_*.c` 与 `src/cmd/agent/native_agent.c` 重复的 UTF-8/宽字符/路径/文件探测工具（`kb_bytes_from_utf8`、`kb_widen`、`kb_file_exists_w`、`kb_exe_dir_w`、`kb_utf8_bytes_from_wide`）合并到根目录 `native_common.h`。
-  - 规模与验证：仓库非测试 MoonBit/C 代码净减约 251 行（15918 → 15667）；`moon fmt`、`moon check`（0 errors，warnings 152 → 144）、`moon test` 31/31、`moon build --target native` / `--release`、UI `moon test app --target native` 3/3、`agent_smoke.py` 与 `realtime_smoke.py` 全部通过；新增 `tasks_wbtest.mbt` 覆盖 `TaskStore` 与 `join_recent_semicolon`。
+  - 规模与验证：按 skills 重构两轮净减约 251 行（15918 → 15667）；随后接入 8 家实时模型（新增 `realtime_openai_live.mbt` / `realtime_doubao.mbt` / `realtime_baidu.mbt`、注册表 preset/能力目录、UI/CLI 与测试）后非测试 MoonBit/C 代码为 16496 行（较重构前基线 +578），公开 API 112 个符号 / 451 行 `pkg.generated.mbti`（仍低于原始 166 符号 / 663 行）；`moon fmt`、`moon check`（0 errors，warnings 152 → 149）、`moon test` 32/32、`moon build --target native` / `--release`、UI `moon test app --target native` 3/3、`agent_smoke.py` 与扩展后的 `realtime_smoke.py`（10 条实时协议路径）全部通过；新增 `tasks_wbtest.mbt` 覆盖 `TaskStore` 与 `join_recent_semicolon`，`providers_wbtest.mbt` 覆盖 8 家实时产品 preset/协议映射/能力目录。
 - 下一阶段瘦身路线（目标累计 -50%）：① 继续把超长函数（`run_task` 约 600 行、`instant_match` 465 行、`parse_line` 约 370 行、`run_planner` 约 300 行）拆为更小的内部步骤/状态 struct；② 把 UI `realtime_card` / `view` 的大段字符串与卡片布局进一步抽成可复用 helper；③ 把 `providers_registry.mbt` 里剩余的 DeepSeek legacy key/base_url 兼容判断改为能力字段；④ 逐步清理 144 条既有 warning（多为 `.substring`/`Map::new()` 等 deprecated 写法）以支持 `moon check --deny-warn`。需要分阶段跑回归测试，避免为了行数牺牲稳定性。
 
 ### 下一步实现方式（按优先级）
@@ -380,8 +401,11 @@ src/
   provider_ping.mbt          provider_ping、blip 重试/瞬时错误判定/下一步提示
   image_frame.mbt            图片帧加载与 PNG/JPEG 尺寸解析
   config.mbt                 配置加载、环境变量、decider 本地限定
-  providers_registry.mbt     声明式 provider 注册表（preset 能力字段、key/base URL 解析、校验）
-  realtime_provider.mbt      Gemini Live / OpenAI Realtime / Qwen Realtime WebSocket 适配器
+  providers_registry.mbt     声明式 provider 注册表（preset 能力字段、key/base URL 解析、校验、实时能力目录）
+  realtime_provider.mbt      共享实时 helper + Gemini Live / OpenAI Realtime / Qwen / Azure Voice Live 适配器
+  realtime_openai_live.mbt   OpenAI GPT-Live `/v1/live/sessions` WebSocket 适配器
+  realtime_doubao.mbt        豆包 Seed Realtime 1.0 JSON WebSocket 适配器
+  realtime_baidu.mbt         百度实时互动 `[T]:` / `[E]:[IMG]:` / `[A]:` 前缀协议适配器
   telemetry.mbt              会话时钟、ActionTiming、JSONL、计时表、计时事件字段
   tasks.mbt                  内存任务列表 TaskStore
   brain.mbt                  多轮规划循环、反馈、共享 turn frame/messages helper、安全门与执行
@@ -425,7 +449,7 @@ assets/
 moon test
 ```
 
-当前 31 个测试覆盖：命令解析/拒绝/围栏/norm1000、StreamGuard、即时命令与 URL 规则、风险词与安全门（含删除/关闭/发送组合键、多语言风险词、确认关闭后仍确认关闭快捷键、held 状态）、provider 注册表与多厂商校验、decider 本地限定、base64/base URL/脱敏、DeepSeek 请求体（网格、thinking disabled、图片 data URL、max_tokens）、fake 脚本多轮与 BOM、Windows VK 映射，blip 重试提示，`TaskStore` 与 `join_recent_semicolon` 辅助测试，以及 4 个异步 brain 集成测试（demo 全流程与 JSONL、危险输入拒绝后继续、`asked` 提前结束、确认判定与 `max_turns`）。
+当前 32 个测试覆盖：命令解析/拒绝/围栏/norm1000、StreamGuard、即时命令与 URL 规则、风险词与安全门（含删除/关闭/发送组合键、多语言风险词、确认关闭后仍确认关闭快捷键、held 状态）、provider 注册表与多厂商校验（含 8 家实时产品 preset/协议映射/能力目录）、decider 本地限定、base64/base URL/脱敏、DeepSeek 请求体（网格、thinking disabled、图片 data URL、max_tokens）、fake 脚本多轮与 BOM、Windows VK 映射，blip 重试提示，`TaskStore` 与 `join_recent_semicolon` 辅助测试，以及 4 个异步 brain 集成测试（demo 全流程与 JSONL、危险输入拒绝后继续、`asked` 提前结束、确认判定与 `max_turns`）。
 
 UI 另有 3 个测试（`cd ui && moon test app --target native`：C runner 真调用 kb CLI 跑通 fake:demo、Model 更新、实时事件/确认状态机）。
 
@@ -439,7 +463,7 @@ python scripts\auto_iterate.py
 ```
 
 - `agent_smoke.py` 覆盖配置、中文快捷指令、听写输入不误确认、`press alt+f4` 确认流、fake planner demo、本地屏幕/窗口问答、带噪声问候语归一化
-- `realtime_smoke.py` 启动本地 WebSocket mock，验证 `gemini-live` / `openai-realtime` / `qwen-realtime` 的握手、session 配置、截图输入与流式文本回复（需 Python `websockets` 包）
+- `realtime_smoke.py` 启动本地 WebSocket mock，验证 `gemini-live` / `gemini-3.8-live` / `openai-realtime` / `qwen-realtime` / `grok-voice` / `nova-sonic` / `azure-voice-live` / `openai-live` / `doubao-realtime` / `baidu-realtime` 的握手、鉴权 header、session 配置、截图输入与流式文本回复（需 Python `websockets` 包）
 - `test-voice.ps1` 用系统 Huihui TTS 合成“向下滚动”再喂给本地 SAPI 识别器验证中文 final 结果
 - `auto_iterate.py` 读取 `%LOCALAPPDATA%\kb\logs\agent-*.jsonl` 与 `runs/*.jsonl`，生成 `runs/iteration_report.md`
 

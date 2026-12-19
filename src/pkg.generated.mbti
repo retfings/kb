@@ -93,6 +93,8 @@ pub async fn provider_stream(Provider, Array[Message], Frame?, Int32, ProviderTi
 
 pub fn quote_text(String) -> String
 
+pub fn realtime_catalog_lines() -> Array[String]
+
 pub fn release_all(HeldState) -> Array[OSEvent]
 
 pub fn risk_score(String) -> Double
@@ -336,6 +338,10 @@ pub(all) enum RealtimeProtocol {
   GeminiLive
   OpenAIRealtime
   QwenRealtime
+  OpenAILive
+  AzureVoiceLive
+  DoubaoRealtime
+  BaiduRealtime
 }
 
 pub struct RealtimeProvider {

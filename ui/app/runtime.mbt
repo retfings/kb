@@ -143,8 +143,9 @@ fn realtime_provider() -> String {
   for
     candidate in [
       "deepseek:deepseek-flash", "qwen:qwen3.5-plus", "qwen-realtime:qwen3.8-omni-flash-realtime",
-      "openai-realtime:gpt-realtime-2.1-mini", "gemini-live:gemini-live-1", "openai:gpt-4.1",
-      "fake:demo",
+      "openai-live:gpt-live-1.2", "gemini-3.8-live", "grok-voice:grok-voice-3.0",
+      "azure-voice-live", "doubao-realtime", "baidu-realtime", "nova-sonic", "openai-realtime:gpt-realtime-2.1-mini",
+      "gemini-live:gemini-live-1", "openai:gpt-4.1", "fake:demo",
     ] {
     if provider_has_key(candidate) {
       return candidate
@@ -291,7 +292,7 @@ fn apply_agent_line(rt : Rt, line : String) -> Unit {
         )
       } else {
         rt.agent_error = "模型配置失败: " + jstr(j, "error")
-        rt.error_hint = "请检查 provider 格式 vendor:model 与环境变量 API Key；支持 deepseek / qwen / openai / doubao / zhipu / moonshot / gemini / gemini-live / openai-realtime / qwen-realtime / openai-compatible / fake。"
+        rt.error_hint = "请检查 provider 格式 vendor:model 与环境变量 API Key；支持 deepseek / qwen / openai / doubao / zhipu / moonshot / gemini / gemini-3.8-live / gemini-live / openai-live / openai-realtime / grok-voice / nova-sonic / azure-voice-live / qwen-realtime / doubao-realtime / baidu-realtime / openai-compatible / fake。"
         rt_log(rt, "config error: " + rt.agent_error)
       }
     "state" => {

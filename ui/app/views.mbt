@@ -54,7 +54,7 @@ pub fn view(model : Model) -> @moui.View[Msg] {
         tone=state_tone(model.state),
       ),
       @views.badge(
-        "Provider registry: DeepSeek / Qwen / OpenAI / Gemini Live / fake",
+        "Provider registry: DeepSeek / Qwen / OpenAI / Gemini / Grok / Azure / Doubao / Baidu / Nova / fake",
         tone=@views.BadgeTone::Success,
       ),
       @views.badge(
@@ -80,7 +80,7 @@ pub fn view(model : Model) -> @moui.View[Msg] {
   let status_children : Array[@moui.View[Msg]] = [
     left_title("Status"),
     left_text(
-      "Provider registry: Chat Completions vendors (deepseek, qwen, doubao, zhipu, moonshot, openai, gemini OpenAI-compatible, openai-compatible via KB_BASE_URL), realtime WebSocket vendors (gemini-live, openai-realtime, qwen-realtime) and offline fake. Select the realtime model in the Model field above or via KB_PROVIDER; remote deciders remain disabled.",
+      "Provider registry: Chat Completions vendors (deepseek, qwen, doubao, zhipu, moonshot, openai, gemini OpenAI-compatible, openai-compatible via KB_BASE_URL), realtime WebSocket vendors (gemini-live, gemini-3.8-live, openai-realtime, openai-live, qwen-realtime, grok-voice, nova-sonic, azure-voice-live, doubao-realtime, baidu-realtime) and offline fake. Select the realtime model in the Model field above or via KB_PROVIDER; remote deciders remain disabled.",
       800.0, true,
     ),
     left_text(

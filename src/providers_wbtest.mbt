@@ -153,3 +153,54 @@ test "blip retry and next-step hints" {
   assert_true(next_step_hint(e401).is_some())
   assert_eq(next_step_hint(e500), Some("Try again in a minute."))
 }
+
+///|
+test "realtime registry covers all 8 products and protocols" {
+  let specs : Array[(String, String, String)] = [
+    ("gemini-3.8-live", "gemini-3.8-live", "gemini"),
+    ("openai-live", "gpt-live-1.2", "openai-live"),
+    ("grok-voice", "grok-voice-3.0", "grok"),
+    ("nova-sonic", "bedrock/amazon.nova-2-sonic-v1:0", "nova"),
+    ("azure-voice-live", "gpt-realtime", "azure"),
+    ("doubao-realtime", "1.3.0.0", "doubao"),
+    ("qwen-realtime", "qwen3.8-omni-flash-realtime", "qwen"),
+    ("baidu-realtime", "ernie-realtime", "baidu"),
+  ]
+  for item in specs {
+    let (vendor, model, tag) = item
+    match validate_provider_spec(vendor) {
+      Ok((got_vendor, got_model)) => {
+        assert_eq(got_vendor, vendor)
+        assert_eq(got_model, model)
+      }
+      Err(e) => fail("provider " + vendor + " rejected: " + e)
+    }
+    match provider_preset(vendor) {
+      Ok(preset) => {
+        let ok = match (tag, preset.protocol) {
+          ("gemini", Some(GeminiLive)) => true
+          ("openai-live", Some(OpenAILive)) => true
+          ("grok", Some(OpenAIRealtime)) => true
+          ("nova", Some(OpenAIRealtime)) => true
+          ("azure", Some(AzureVoiceLive)) => true
+          ("doubao", Some(DoubaoRealtime)) => true
+          ("qwen", Some(QwenRealtime)) => true
+          ("baidu", Some(BaiduRealtime)) => true
+          _ => false
+        }
+        assert_true(ok)
+      }
+      Err(e) => fail("missing preset " + vendor + ": " + e)
+    }
+  }
+  let lines = realtime_catalog_lines()
+  assert_true(lines.length() >= 10)
+  let text = lines.join("\n")
+  for
+    name in [
+      "GPT-Live-1.2", "Gemini 3.8 Live", "Grok Voice 3.0", "Amazon Nova 2 Sonic",
+      "Azure Voice Live", "Seed Realtime 1.0", "Qwen Omni Realtime", "百度实时互动",
+    ] {
+    assert_true(text.contains(name))
+  }
+}

@@ -172,6 +172,9 @@ pub fn doctor_lines(cfg : Config) -> Array[String] {
   out.push("")
   out.push("LLM providers")
   out.push("  supported: " + provider_vendor_names())
+  for line in realtime_catalog_lines() {
+    out.push("  " + line)
+  }
   let mut configured_vendor = ""
   let provider_ok = match validate_provider_spec(cfg.provider) {
     Ok((vendor, model)) => {

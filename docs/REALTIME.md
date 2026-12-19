@@ -42,9 +42,17 @@ Provider layer (`kb 0.4.0`): planner/agent can use Chat Completions vendors
 through `src/providers_registry.mbt` + `provider_types.mbt` / `chat_provider.mbt`
 (deepseek, qwen, doubao, zhipu, moonshot, openai, gemini OpenAI-compatible,
 openai-compatible, fake) and
-realtime WebSocket vendors through `src/realtime_provider.mbt` (gemini-live,
-openai-realtime, qwen-realtime). `kb-agent` config messages switch providers
-live; the UI Model field edits `vendor:model` and Apply model sends config.
+realtime WebSocket vendors through `src/realtime_provider.mbt` plus the
+protocol-specific adapter files: `realtime_openai_live.mbt` (openai-live /
+GPT-Live-1.2 `/v1/live/sessions`), `realtime_doubao.mbt` (doubao-realtime /
+Seed Realtime 1.0 JSON WebSocket), `realtime_baidu.mbt` (baidu-realtime /
+`[T]:` / `[E]:[IMG]:` / `[A]:` text-prefix WebSocket). Gemini Live / Gemini 3.8
+Live use BidiGenerateContent; OpenAI Realtime, Grok Voice 3.0, Nova 2 Sonic
+(via an OpenAI-Realtime-compatible LiteLLM gateway), Azure Voice Live and
+Qwen Omni Realtime share the OpenAI-compatible event loop. `kb providers` and
+`kb doctor` print the full realtime capability catalog; `kb-agent` config
+messages switch providers live; the UI Model field edits `vendor:model` and
+Apply model sends config.
 
 Logging and diagnostics: `kb-agent` appends every input/output event as JSONL
 to `%LOCALAPPDATA%\kb\logs\agent-<pid>.jsonl` (override `KB_AGENT_LOG`), adds
