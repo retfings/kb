@@ -1,0 +1,33 @@
+{
+  "installed_at": "2026-12-19",
+  "location": ".opencode/skills",
+  "sources": [
+    {
+      "repo": "https://github.com/moonbitlang/skills",
+      "ref": "master",
+      "commit": "964304f8",
+      "commit_date": "2026-12-17T06:07:44Z",
+      "note": "Official MoonBit Agent Skills, synced for MoonBit 1.0 RC2",
+      "skills": [
+        "moonbit-agent-guide",
+        "moonbit-c-binding",
+        "moonbit-extract-spec-test",
+        "moonbit-orientation",
+        "moonbit-proof",
+        "moonbit-refactoring",
+        "moonbit-spec-test-development",
+        "ocaml2moonbit-migration"
+      ]
+    },
+    {
+      "repo": "https://github.com/Milky2018/osc2026-guide",
+      "ref": "main",
+      "commit": "a8ce738",
+      "commit_date": "2026-12-11T06:49:52Z",
+      "note": "Competition guide for OSC 2026 and the 2026 MoonBit monthly hackathons (also published as Milky2018/osc2026-guide@0.1.1 on mooncakes.io/skills)",
+      "skills": [
+        "osc2026-guide"
+      ]
+    }
+  ]
+}
