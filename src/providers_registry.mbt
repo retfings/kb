@@ -2,9 +2,9 @@
 /// Provider registry: one declarative catalog for chat-completions vendors,
 /// realtime WebSocket vendors and the offline fake provider. Adding a vendor
 /// should only require a preset entry plus (for a new wire protocol) an adapter
-/// in `providers.mbt` or `realtime_provider.mbt`.
+/// in `chat_provider.mbt` or `realtime_provider.mbt`.
 #derive(Eq)
-pub(all) enum ProviderKind {
+enum ProviderKind {
   Chat
   Realtime
   Fake
@@ -18,7 +18,7 @@ pub(all) enum RealtimeProtocol {
 }
 
 ///|
-pub struct ProviderPreset {
+struct ProviderPreset {
   vendor : String
   kind : ProviderKind
   base_url : String
@@ -26,6 +26,7 @@ pub struct ProviderPreset {
   default_model : String
   coordinate_space : String
   protocol : RealtimeProtocol?
+  disable_thinking : Bool
 }
 
 ///|
@@ -43,6 +44,7 @@ fn chat_preset(
     default_model,
     coordinate_space: pixels_space,
     protocol: None,
+    disable_thinking: vendor == "deepseek",
   }
 }
 
@@ -62,11 +64,12 @@ fn realtime_preset(
     default_model,
     coordinate_space: pixels_space,
     protocol: Some(protocol),
+    disable_thinking: false,
   }
 }
 
 ///|
-pub fn provider_presets() -> Array[ProviderPreset] {
+fn provider_presets() -> Array[ProviderPreset] {
   [
     {
       vendor: "deepseek",
@@ -76,6 +79,7 @@ pub fn provider_presets() -> Array[ProviderPreset] {
       default_model: "deepseek-flash",
       coordinate_space: norm1000_space,
       protocol: None,
+      disable_thinking: true,
     },
     chat_preset(
       "openai",
@@ -113,12 +117,7 @@ pub fn provider_presets() -> Array[ProviderPreset] {
       ["GEMINI_API_KEY", "GOOGLE_API_KEY", "KB_API_KEY"],
       "",
     ),
-    chat_preset(
-      "openai-compatible",
-      "",
-      ["KB_API_KEY", "OPENAI_API_KEY"],
-      "",
-    ),
+    chat_preset("openai-compatible", "", ["KB_API_KEY", "OPENAI_API_KEY"], ""),
     realtime_preset(
       "gemini-live",
       "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
@@ -148,12 +147,13 @@ pub fn provider_presets() -> Array[ProviderPreset] {
       default_model: "scripted",
       coordinate_space: pixels_space,
       protocol: None,
+      disable_thinking: false,
     },
   ]
 }
 
 ///|
-pub fn provider_vendor_names() -> String {
+fn provider_vendor_names() -> String {
   let names : Array[String] = []
   for p in provider_presets() {
     names.push(p.vendor)
@@ -162,7 +162,7 @@ pub fn provider_vendor_names() -> String {
 }
 
 ///|
-pub fn provider_preset(vendor : String) -> Result[ProviderPreset, String] {
+fn provider_preset(vendor : String) -> Result[ProviderPreset, String] {
   for p in provider_presets() {
     if p.vendor == vendor {
       return Ok(p)
@@ -213,22 +213,16 @@ pub fn validate_provider_spec(
 ///|
 /// Resolve the API key for a preset from its vendor env vars (first match),
 /// then fall back to the legacy DeepSeek config field for deepseek.
-pub fn resolve_provider_key(cfg : Config, preset : ProviderPreset) -> String? {
+fn resolve_provider_key(cfg : Config, preset : ProviderPreset) -> String? {
   for name in preset.key_envs {
     match env_first([name]) {
-      Some(v) =>
-        if !trim_str(v).is_empty() {
-          return Some(trim_str(v))
-        }
+      Some(v) => if !trim_str(v).is_empty() { return Some(trim_str(v)) }
       None => ()
     }
   }
   if preset.vendor == "deepseek" {
     match cfg.api_key {
-      Some(k) =>
-        if !trim_str(k).is_empty() {
-          return Some(trim_str(k))
-        }
+      Some(k) => if !trim_str(k).is_empty() { return Some(trim_str(k)) }
       None => ()
     }
   }
@@ -239,10 +233,7 @@ pub fn resolve_provider_key(cfg : Config, preset : ProviderPreset) -> String? {
 /// Resolve the base URL/WebSocket endpoint. Explicit env overrides win:
 /// `KB_PROVIDER_BASE_URL` / `KB_BASE_URL` for chat, `KB_REALTIME_URL` for
 /// realtime; DeepSeek keeps the legacy cfg.base_url / KB_DEEPSEEK_BASE_URL.
-pub fn resolve_provider_base_url(
-  cfg : Config,
-  preset : ProviderPreset,
-) -> String {
+fn resolve_provider_base_url(cfg : Config, preset : ProviderPreset) -> String {
   match env_first(["KB_PROVIDER_BASE_URL"]) {
     Some(v) => return trim_str(v)
     None => ()
@@ -281,14 +272,5 @@ pub fn provider_key_present(spec : String) -> Bool {
         env_first(preset.key_envs).is_some()
       }
     Err(_) => false
-  }
-}
-
-///|
-pub fn provider_key_env_names(spec : String) -> Array[String] {
-  let (vendor, _) = split_spec(spec)
-  match provider_preset(vendor) {
-    Ok(preset) => preset.key_envs
-    Err(_) => []
   }
 }

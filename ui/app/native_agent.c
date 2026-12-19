@@ -2,19 +2,11 @@
 //  - spawns kb-agent.exe and kb-voice.exe as hidden child processes
 //  - line-oriented UTF-8 pipes for NDJSON protocols (no network ports)
 //  - timer-queue tick used by the MoUI poll subscription
-#include <moonbit.h>
+#include "../../native_common.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-static moonbit_bytes_t kb_bytes_from_utf8(const char *data, size_t len) {
-  moonbit_bytes_t out = moonbit_make_bytes_raw((int32_t)len);
-  if (len > 0 && data != NULL) {
-    memcpy(out, data, len);
-  }
-  return out;
-}
 
 #if defined(_WIN32) || defined(_WIN64)
 
@@ -54,29 +46,6 @@ static void kb_locks_init(void) {
   g_locks_ready = 1;
 }
 
-static wchar_t *kb_widen(const char *s) {
-  if (s == NULL) return NULL;
-  int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
-  if (n <= 0) return NULL;
-  wchar_t *w = (wchar_t *)malloc((size_t)n * sizeof(wchar_t));
-  if (w != NULL) MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n);
-  return w;
-}
-
-static int kb_file_exists_w(const wchar_t *path) {
-  DWORD attr = GetFileAttributesW(path);
-  return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
-}
-
-static int kb_bytes_from_wide(moonbit_bytes_t *out, const wchar_t *w) {
-  int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
-  if (n <= 1 || n > 4096) return -1;
-  char buf[4096];
-  WideCharToMultiByte(CP_UTF8, 0, w, -1, buf, sizeof(buf), NULL, NULL);
-  *out = kb_bytes_from_utf8(buf, (size_t)(n - 1));
-  return 0;
-}
-
 static int kb_resolve_tool(int which, wchar_t *out, size_t cap) {
   const char *env_name = which == 0 ? "KB_AGENT" : "KB_VOICE";
   const char *env = getenv(env_name);
@@ -93,13 +62,9 @@ static int kb_resolve_tool(int which, wchar_t *out, size_t cap) {
     }
   }
   wchar_t exe_dir[MAX_PATH + 4];
-  if (GetModuleFileNameW(NULL, exe_dir, MAX_PATH + 1) > 0) {
-    wchar_t *slash = wcsrchr(exe_dir, L'\\');
-    if (slash != NULL) {
-      *slash = L'\0';
-      swprintf(out, cap, L"%ls\\%ls", exe_dir, which == 0 ? L"kb-agent.exe" : L"kb-voice.exe");
-      if (kb_file_exists_w(out)) return 0;
-    }
+  if (kb_exe_dir_w(exe_dir, MAX_PATH + 4) == 0) {
+    swprintf(out, cap, L"%ls\\%ls", exe_dir, which == 0 ? L"kb-agent.exe" : L"kb-voice.exe");
+    if (kb_file_exists_w(out)) return 0;
   }
   const wchar_t *candidates_agent[] = {
     L"..\\_build\\native\\debug\\build\\cmd\\agent\\agent.exe",
@@ -131,11 +96,7 @@ MOONBIT_FFI_EXPORT moonbit_bytes_t kb_ui_resolve_tool(int32_t which) {
   if (kb_resolve_tool(which, path, MAX_PATH + 16) != 0) {
     return kb_bytes_from_utf8("", 0);
   }
-  moonbit_bytes_t out = kb_bytes_from_utf8("", 0);
-  if (kb_bytes_from_wide(&out, path) != 0) {
-    return kb_bytes_from_utf8("", 0);
-  }
-  return out;
+  return kb_utf8_bytes_from_wide(path);
 }
 
 static void kb_enqueue_line(KbProc *p, const char *data, size_t len) {

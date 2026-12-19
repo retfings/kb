@@ -1,159 +1,4 @@
 ///|
-/// Task list kept in memory for the run (ported from freefall/tasks).
-pub struct TaskItem {
-  id : Int32
-  text : String
-  mut status : String
-  notes : Array[String]
-}
-
-///|
-pub struct TaskStore {
-  items : Array[TaskItem]
-  mut next_id : Int32
-  mut active_id : Int32?
-}
-
-///|
-pub fn TaskStore::new() -> TaskStore {
-  { items: [], next_id: 0, active_id: None, }
-}
-
-///|
-pub fn TaskStore::add(self : TaskStore, text : String) -> TaskItem {
-  self.next_id += 1
-  let item : TaskItem = { id: self.next_id, text, status: "active", notes: [], }
-  // Previous active task becomes open; done tasks stay done.
-  for it in self.items {
-    if it.status == "active" {
-      it.status = "open"
-    }
-  }
-  self.items.push(item)
-  self.active_id = Some(item.id)
-  item
-}
-
-///|
-pub fn TaskStore::activate(self : TaskStore, id : Int32) -> Bool {
-  let mut found = false
-  for it in self.items {
-    if it.id == id {
-      if it.status == "done" {
-        it.status = "active"
-      } else {
-        it.status = "active"
-      }
-      found = true
-    } else if it.status == "active" {
-      it.status = "open"
-    }
-  }
-  if found {
-    self.active_id = Some(id)
-  }
-  found
-}
-
-///|
-pub fn TaskStore::done(self : TaskStore, id : Int32) -> Bool {
-  let mut found = false
-  for it in self.items {
-    if it.id == id {
-      it.status = "done"
-      found = true
-    }
-  }
-  if found {
-    match self.active_id {
-      Some(a) => if a == id { self.active_id = None }
-      None => ()
-    }
-  }
-  found
-}
-
-///|
-pub fn TaskStore::note_active(self : TaskStore, text : String) -> Unit {
-  match self.active_id {
-    Some(id) =>
-      for it in self.items {
-        if it.id == id {
-          it.notes.push(text)
-        }
-      }
-    None => ()
-  }
-}
-
-///|
-pub fn TaskStore::active_notes(self : TaskStore) -> Array[String] {
-  let out : Array[String] = []
-  match self.active_id {
-    Some(id) =>
-      for it in self.items {
-        if it.id == id && it.status != "done" {
-          for n in it.notes {
-            out.push(n)
-          }
-        }
-      }
-    None => ()
-  }
-  out
-}
-
-///|
-pub fn TaskStore::summary(self : TaskStore) -> String {
-  if self.items.is_empty() {
-    return "none"
-  }
-  let sb = StringBuilder()
-  let mut first = true
-  for it in self.items {
-    if !first {
-      sb.write_char('\n')
-    }
-    first = false
-    let active = match self.active_id {
-      Some(a) => a == it.id
-      None => false
-    }
-    sb.write_string(
-      "- #\{it.id} [" +
-      it.status +
-      (if active { ", active" } else { "" }) +
-      "] " +
-      it.text,
-    )
-  }
-  sb.to_string()
-}
-
-///|
-pub fn TaskStore::apply(self : TaskStore, cmd : Command) -> String {
-  match cmd.op {
-    "add" => {
-      let it = self.add(cmd.text)
-      "added task #\{it.id}"
-    }
-    "activate" =>
-      if self.activate(cmd.id) {
-        "activated task #\{cmd.id}"
-      } else {
-        "no task #\{cmd.id}"
-      }
-    "done" =>
-      if self.done(cmd.id) {
-        "task #\{cmd.id} done"
-      } else {
-        "no task #\{cmd.id}"
-      }
-    other => "unknown task op \{other}"
-  }
-}
-
-///|
 pub(all) struct RunResult {
   mut status : String
   mut summary : String
@@ -164,7 +9,7 @@ pub(all) struct RunResult {
 }
 
 ///|
-fn join_recent_semicolon(items : Array[String], n : Int32) -> String {
+pub fn join_recent_semicolon(items : Array[String], n : Int32) -> String {
   let start = if items.length() > n { items.length() - n } else { 0 }
   let sb = StringBuilder()
   let mut first = true
@@ -179,11 +24,49 @@ fn join_recent_semicolon(items : Array[String], n : Int32) -> String {
 }
 
 ///|
-fn make_frame_for_turn(base : Frame, t : Double, seq : Int32) -> Frame {
-  let f = Frame::new(base.width, base.height, t, seq)
-  f.image_b64 = base.image_b64
-  f.mime = base.mime
-  f
+/// Build or capture the frame for one planner turn.
+pub async fn make_turn_frame(
+  cfg : Config,
+  base : Frame,
+  turn : Int32,
+  t : Double,
+) -> Result[Frame, String] {
+  if cfg.capture {
+    capture_screen_frame(t, turn, cfg.max_edge, cfg.jpeg_quality)
+  } else {
+    let f = Frame::new(base.width, base.height, t, turn)
+    f.image_b64 = base.image_b64
+    f.mime = base.mime
+    Ok(f)
+  }
+}
+
+///|
+/// Build the planner context and chat messages for one turn.
+pub fn make_turn_messages(
+  task : String,
+  frame : Frame,
+  turn : Int32,
+  max_turns : Int32,
+  held_desc : String,
+  confirmed : Array[String],
+  feedback : Array[String],
+  tasks_summary : String,
+  active_notes : Array[String],
+  dry_run : Bool,
+  space : String,
+  platform : String,
+  language : String,
+) -> (String, Array[Message]) {
+  let context = build_context(
+    task, frame, turn, max_turns, held_desc, confirmed, feedback, tasks_summary,
+    active_notes, dry_run, space,
+  )
+  let messages : Array[Message] = [
+    { role: "system", content: system_prompt(space, platform, language), },
+    { role: "user", content: context, },
+  ]
+  (context, messages)
 }
 
 ///|
@@ -248,17 +131,15 @@ pub async fn run_task(
       break
     }
     turn += 1
-    let mut turn_frame = make_frame_for_turn(base_frame, clock.now(), turn)
-    if cfg.capture {
-      match
-        capture_screen_frame(clock.now(), turn, cfg.max_edge, cfg.jpeg_quality) {
-        Ok(f) => turn_frame = f
-        Err(e) => {
-          result.status = "error"
-          result.error = e
-          break
-        }
+    let turn_frame = match make_turn_frame(cfg, base_frame, turn, clock.now()) {
+      Ok(f) => f
+      Err(e) => {
+        result.status = "error"
+        result.error = e
+        break
       }
+    }
+    if cfg.capture {
       println(
         "capture: frame #" +
         turn_frame.seq.to_string() +
@@ -269,7 +150,7 @@ pub async fn run_task(
         " (screenshot -> JPEG)",
       )
     }
-    let context = build_context(
+    let (context, messages) = make_turn_messages(
       task,
       turn_frame,
       turn,
@@ -281,16 +162,11 @@ pub async fn run_task(
       tasks.active_notes(),
       !live,
       space,
+      cfg.platform,
+      cfg.language,
     )
     // Feedback produced before this turn is consumed by the prompt.
     feedback.clear()
-    let messages : Array[Message] = [
-      {
-        role: "system",
-        content: system_prompt(space, cfg.platform, cfg.language),
-      },
-      { role: "user", content: context, },
-    ]
     let parser = match
       LineParser::new(turn_frame.width, turn_frame.height, space) {
       Some(p) => p
@@ -593,23 +469,7 @@ pub async fn run_task(
     }
     if turn_failed {
       // Retry once when nothing ran and the error looks transient.
-      let err_info : ProviderErrorInfo = {
-        message: failure_msg,
-        status: if failure_msg.contains("HTTP 429") {
-          Some(429)
-        } else if failure_msg.contains("HTTP 500") {
-          Some(500)
-        } else if failure_msg.contains("HTTP 502") {
-          Some(502)
-        } else if failure_msg.contains("HTTP 503") {
-          Some(503)
-        } else if failure_msg.contains("HTTP 504") {
-          Some(504)
-        } else {
-          None
-        },
-        retry_after: None,
-      }
+      let err_info = provider_error_from_message(failure_msg)
       let delay = if blip_retried || n_cmds > 0 {
         None
       } else {
@@ -780,55 +640,6 @@ pub async fn run_task(
   }
   tele.event("run_done", done_fields)
   result
-}
-
-///|
-fn timing_event_fields(t : ActionTiming) -> Map[String, Json] {
-  let c = t.clocks()
-  let fields : Map[String, Json] = Map::new()
-  fields["turn"] = Json::number(t.turn.to_double())
-  fields["index"] = Json::number(t.index.to_double())
-  fields["command"] = Json::string(t.command)
-  fields["frame_t"] = opt_num(t.frame_t)
-  fields["request_t"] = opt_num(t.request_t)
-  fields["headers_t"] = opt_num(t.headers_t)
-  fields["line_start_t"] = opt_num(t.line_start_t)
-  fields["line_done_t"] = opt_num(t.line_done_t)
-  fields["dispatched_t"] = opt_num(t.dispatched_t)
-  fields["app_response_t"] = opt_num(t.app_response_t)
-  fields["feedback_t"] = opt_num(t.feedback_t)
-  fields["verdict"] = Json::string(t.verdict)
-  fields["risk"] = opt_num(t.risk)
-  fields["risk_backend"] = Json::string(t.risk_backend)
-  fields["error"] = Json::string(t.error)
-  fields["skipped"] = Json::boolean(t.skipped)
-  fields["clocks"] = Json::object({
-    "observation": opt_num(c.observation),
-    "transport": opt_num(c.transport),
-    "inference": opt_num(c.inference),
-    "dispatch": opt_num(c.dispatch),
-    "app_response": opt_num(c.app_response),
-    "feedback": opt_num(c.feedback),
-    "line": opt_num(c.line),
-    "total": opt_num(c.total),
-  })
-  fields
-}
-
-///|
-fn opt_num(v : Double?) -> Json {
-  match v {
-    Some(x) => Json::number(x)
-    None => Json::null()
-  }
-}
-
-///|
-fn opt_int(v : Int32?) -> Json {
-  match v {
-    Some(x) => Json::number(x.to_double())
-    None => Json::null()
-  }
 }
 
 ///|

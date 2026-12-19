@@ -13,7 +13,7 @@
 
 ///|
 fn rt_err(msg : String) -> ProviderErrorInfo {
-  { message: msg, status: None, retry_after: None }
+  { message: msg, status: None, retry_after: None, }
 }
 
 ///|
@@ -131,10 +131,7 @@ fn rt_last_user_text(messages : Array[Message]) -> String {
 ///|
 fn rt_make_url(p : RealtimeProvider, key : String) -> String {
   match env_first(["KB_REALTIME_URL"]) {
-    Some(v) =>
-      if !trim_str(v).is_empty() {
-        return trim_str(v)
-      }
+    Some(v) => if !trim_str(v).is_empty() { return trim_str(v) }
     None => ()
   }
   let base = trim_str(p.base_url)
@@ -145,6 +142,33 @@ fn rt_make_url(p : RealtimeProvider, key : String) -> String {
       (if base.contains("?") { "&" } else { "?" }) +
       "model=" +
       rt_url_encode(p.model)
+  }
+}
+
+///|
+async fn rt_send(
+  conn : @websocket.Conn,
+  payload : Json,
+  label : String,
+) -> Result[Unit, ProviderErrorInfo] {
+  conn.send_text(payload.stringify()) catch {
+    e =>
+      return Err(rt_err("realtime send " + label + " failed: " + e.to_string()))
+  }
+  Ok(())
+}
+
+///|
+async fn rt_emit(
+  timing : ProviderTiming,
+  on_chunk : async (String) -> Unit,
+  text : String,
+) -> Unit {
+  if !text.is_empty() {
+    if timing.first_token_at is None {
+      timing.first_token_at = Some(now_s())
+    }
+    on_chunk(text)
   }
 }
 
@@ -161,8 +185,9 @@ async fn rt_recv_json(
     None => return Err(rt_err("realtime receive timed out"))
   }
   let text = msg.read_all().text() catch {
-    e => return Err(rt_err("realtime message decode failed: " + e.to_string()))
-  }
+      e =>
+        return Err(rt_err("realtime message decode failed: " + e.to_string()))
+    }
   let parsed = @json.parse(text[:]) catch {
     _ => return Err(rt_err("realtime server sent invalid JSON"))
   }
@@ -195,13 +220,12 @@ async fn rt_gemini_turn(
       "responseModalities": Json::array([Json::string("TEXT")]),
     }),
     "systemInstruction": Json::object({
-      "parts": Json::array([
-        Json::object({ "text": Json::string(sys_text) }),
-      ]),
+      "parts": Json::array([Json::object({ "text": Json::string(sys_text) })]),
     }),
   }
-  conn.send_text(Json::object({ "setup": Json::object(setup) }).stringify()) catch {
-    e => return Err(rt_err("realtime send setup failed: " + e.to_string()))
+  match rt_send(conn, Json::object({ "setup": Json::object(setup) }), "setup") {
+    Ok(_) => ()
+    Err(e) => return Err(e)
   }
   let mut ready = false
   while !ready {
@@ -247,8 +271,9 @@ async fn rt_gemini_turn(
       "turnComplete": Json::boolean(true),
     }),
   })
-  conn.send_text(turn.stringify()) catch {
-    e => return Err(rt_err("realtime send turn failed: " + e.to_string()))
+  match rt_send(conn, turn, "turn") {
+    Ok(_) => ()
+    Err(e) => return Err(e)
   }
   let mut done = false
   while !done {
@@ -268,13 +293,7 @@ async fn rt_gemini_turn(
               Some(Json::Array(parts2)) =>
                 for part in parts2 {
                   match rt_str(part, "text") {
-                    Some(t) =>
-                      if !t.is_empty() {
-                        if timing.first_token_at is None {
-                          timing.first_token_at = Some(now_s())
-                        }
-                        on_chunk(t)
-                      }
+                    Some(t) => rt_emit(timing, on_chunk, t)
                     None => ()
                   }
                 }
@@ -303,23 +322,29 @@ async fn rt_openai_turn(
   on_chunk : async (String) -> Unit,
 ) -> Result[Unit, ProviderErrorInfo] {
   let session : Map[String, Json] = match p.protocol {
-    QwenRealtime => {
-      "modalities": Json::array([Json::string("text")]),
-      "instructions": Json::string(sys),
-    }
-    _ => {
-      "type": Json::string("realtime"),
-      "output_modalities": Json::array([Json::string("text")]),
-      "instructions": Json::string(sys),
-    }
+    QwenRealtime =>
+      {
+        "modalities": Json::array([Json::string("text")]),
+        "instructions": Json::string(sys),
+      }
+    _ =>
+      {
+        "type": Json::string("realtime"),
+        "output_modalities": Json::array([Json::string("text")]),
+        "instructions": Json::string(sys),
+      }
   }
-  conn.send_text(
-    Json::object({
-      "type": Json::string("session.update"),
-      "session": Json::object(session),
-    }).stringify(),
-  ) catch {
-    e => return Err(rt_err("realtime send session.update failed: " + e.to_string()))
+  match
+    rt_send(
+      conn,
+      Json::object({
+        "type": Json::string("session.update"),
+        "session": Json::object(session),
+      }),
+      "session.update",
+    ) {
+    Ok(_) => ()
+    Err(e) => return Err(e)
   }
   let mut ready = false
   while !ready {
@@ -358,22 +383,30 @@ async fn rt_openai_turn(
       }
     None => ()
   }
-  conn.send_text(
-    Json::object({
-      "type": Json::string("conversation.item.create"),
-      "item": Json::object({
-        "type": Json::string("message"),
-        "role": Json::string("user"),
-        "content": Json::array(content),
+  match
+    rt_send(
+      conn,
+      Json::object({
+        "type": Json::string("conversation.item.create"),
+        "item": Json::object({
+          "type": Json::string("message"),
+          "role": Json::string("user"),
+          "content": Json::array(content),
+        }),
       }),
-    }).stringify(),
-  ) catch {
-    e => return Err(rt_err("realtime send item failed: " + e.to_string()))
+      "item",
+    ) {
+    Ok(_) => ()
+    Err(e) => return Err(e)
   }
-  conn.send_text(
-    Json::object({ "type": Json::string("response.create") }).stringify(),
-  ) catch {
-    e => return Err(rt_err("realtime send response.create failed: " + e.to_string()))
+  match
+    rt_send(
+      conn,
+      Json::object({ "type": Json::string("response.create") }),
+      "response.create",
+    ) {
+    Ok(_) => ()
+    Err(e) => return Err(e)
   }
   let mut done = false
   while !done {
@@ -394,21 +427,14 @@ async fn rt_openai_turn(
       typ == "response.audio_transcript.delta" ||
       typ == "response.output_audio_transcript.delta" {
       match rt_str(ev, "delta") {
-        Some(d) =>
-          if !d.is_empty() {
-            if timing.first_token_at is None {
-              timing.first_token_at = Some(now_s())
-            }
-            on_chunk(d)
-          }
+        Some(d) => rt_emit(timing, on_chunk, d)
         None => ()
       }
     } else if typ == "response.output_text.done" || typ == "response.text.done" {
       match rt_str(ev, "text") {
         Some(t) =>
-          if !t.is_empty() && timing.first_token_at is None {
-            timing.first_token_at = Some(now_s())
-            on_chunk(t)
+          if timing.first_token_at is None {
+            rt_emit(timing, on_chunk, t)
           }
         None => ()
       }
@@ -422,7 +448,7 @@ async fn rt_openai_turn(
 }
 
 ///|
-pub async fn realtime_stream(
+async fn realtime_stream(
   p : RealtimeProvider,
   messages : Array[Message],
   frame : Frame?,
@@ -454,11 +480,9 @@ pub async fn realtime_stream(
   let url = rt_make_url(p, key)
   let headers : Map[@http.CaseInsensitiveString, String] = match p.protocol {
     GeminiLive => Map([])
-    OpenAIRealtime | QwenRealtime => {
-      "authorization": "Bearer " + key,
-    }
+    OpenAIRealtime | QwenRealtime => { "authorization": "Bearer " + key }
   }
-  let conn = @websocket.connect(url, headers=headers) catch {
+  let conn = @websocket.connect(url, headers~) catch {
     e =>
       return Err(
         rt_err(
@@ -470,8 +494,7 @@ pub async fn realtime_stream(
   defer conn.close()
   timing.headers_at = Some(now_s())
   let res = match p.protocol {
-    GeminiLive =>
-      rt_gemini_turn(conn, p, sys, user, frame, timing, on_chunk)
+    GeminiLive => rt_gemini_turn(conn, p, sys, user, frame, timing, on_chunk)
     OpenAIRealtime | QwenRealtime =>
       rt_openai_turn(conn, p, sys, user, frame, timing, on_chunk)
   }

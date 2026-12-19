@@ -1,17 +1,9 @@
-#include <moonbit.h>
+#include "../../native_common.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-
-static moonbit_bytes_t kb_bytes_from_utf8(const char *data, size_t len) {
-  moonbit_bytes_t out = moonbit_make_bytes_raw((int32_t)len);
-  if (len > 0 && data != NULL) {
-    memcpy(out, data, len);
-  }
-  return out;
-}
 
 #if defined(_WIN32) || defined(_WIN64)
 
@@ -86,38 +78,6 @@ static void kb_uninstall_input_watch(void) {
   }
 }
 
-static wchar_t *kb_widen(const char *s) {
-  if (s == NULL) {
-    return NULL;
-  }
-  int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
-  if (n <= 0) {
-    return NULL;
-  }
-  wchar_t *w = (wchar_t *)malloc((size_t)n * sizeof(wchar_t));
-  if (w != NULL) {
-    MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n);
-  }
-  return w;
-}
-
-static int kb_file_exists_w(const wchar_t *path) {
-  DWORD attr = GetFileAttributesW(path);
-  return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
-}
-
-static int kb_exe_dir_w(wchar_t *out, size_t cap) {
-  if (GetModuleFileNameW(NULL, out, (DWORD)cap) == 0) {
-    return -1;
-  }
-  wchar_t *slash = wcsrchr(out, L'\\');
-  if (slash == NULL) {
-    return -1;
-  }
-  *slash = L'\0';
-  return 0;
-}
-
 MOONBIT_FFI_EXPORT moonbit_bytes_t kb_ui_asset_path(moonbit_bytes_t rel_b) {
   const char *rel = (const char *)rel_b;
   if (rel == NULL || rel[0] == '\0') {
@@ -148,12 +108,7 @@ MOONBIT_FFI_EXPORT moonbit_bytes_t kb_ui_asset_path(moonbit_bytes_t rel_b) {
   }
   for (int i = 0; i < count; i++) {
     if (kb_file_exists_w(candidates[i])) {
-      int n = WideCharToMultiByte(CP_UTF8, 0, candidates[i], -1, NULL, 0, NULL, NULL);
-      if (n > 1 && n <= 4096) {
-        char buf[4096];
-        WideCharToMultiByte(CP_UTF8, 0, candidates[i], -1, buf, sizeof(buf), NULL, NULL);
-        return kb_bytes_from_utf8(buf, (size_t)(n - 1));
-      }
+      return kb_utf8_bytes_from_wide(candidates[i]);
     }
   }
   return kb_bytes_from_utf8("", 0);

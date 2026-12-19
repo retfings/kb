@@ -38,11 +38,6 @@ pub fn Frame::new(
 }
 
 ///|
-pub fn Frame::describe(self : Frame) -> String {
-  "Screenshot: \{self.width}x\{self.height} px, captured at t=\{self.t}"
-}
-
-///|
 pub(all) struct Command {
   verb : String
   mut raw : String
@@ -73,7 +68,7 @@ pub(all) struct Command {
 }
 
 ///|
-pub fn Command::new(verb : String, raw : String, index : Int32) -> Command {
+fn Command::new(verb : String, raw : String, index : Int32) -> Command {
   {
     verb,
     raw,
@@ -116,7 +111,7 @@ pub(all) enum Parsed {
 }
 
 ///|
-pub fn Parsed::raw(self : Parsed) -> String {
+fn Parsed::raw(self : Parsed) -> String {
   match self {
     Cmd(c) => c.raw
     Rej(r) => r.raw
@@ -135,12 +130,12 @@ pub struct Verdict {
 }
 
 ///|
-pub fn Verdict::new(action : String, reason : String) -> Verdict {
+fn Verdict::new(action : String, reason : String) -> Verdict {
   { action, reason, risk: None, risk_ms: 0.0, backend: "", fast: false, }
 }
 
 ///|
-pub fn Verdict::allow(reason : String) -> Verdict {
+fn Verdict::allow(reason : String) -> Verdict {
   {
     action: "allow",
     reason,
@@ -152,7 +147,7 @@ pub fn Verdict::allow(reason : String) -> Verdict {
 }
 
 ///|
-pub fn Verdict::confirm(reason : String) -> Verdict {
+fn Verdict::confirm(reason : String) -> Verdict {
   {
     action: "confirm",
     reason,
@@ -164,7 +159,7 @@ pub fn Verdict::confirm(reason : String) -> Verdict {
 }
 
 ///|
-pub fn Verdict::deny(reason : String) -> Verdict {
+fn Verdict::deny(reason : String) -> Verdict {
   {
     action: "deny",
     reason,

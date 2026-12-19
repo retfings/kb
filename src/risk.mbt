@@ -97,7 +97,7 @@ let imperative_plain_i18n : Array[String] = [
 
 ///|
 /// Lowercase, with underscores read as spaces (so `send_button` finds "send").
-pub fn normalize_text(text : String) -> String {
+fn normalize_text(text : String) -> String {
   let sb = StringBuilder()
   for c in text.to_lower().to_array() {
     if c == '_' {
@@ -175,12 +175,12 @@ fn risky_match(text : String) -> Bool {
 }
 
 ///|
-pub fn is_risky(text : String) -> Bool {
+fn is_risky(text : String) -> Bool {
   risky_match(text)
 }
 
 ///|
-pub fn is_imperative(text : String) -> Bool {
+fn is_imperative(text : String) -> Bool {
   let norm = normalize_text(text)
   for tok in word_tokens(norm) {
     if imperative_words.contains(tok) {
@@ -197,7 +197,7 @@ pub fn is_imperative(text : String) -> Bool {
 
 ///|
 /// 0 .. 4 (normalized to 0..1 by dividing by 4).
-pub fn risk_level(text : String) -> Double {
+fn risk_level(text : String) -> Double {
   if is_risky(text) {
     return 4.0
   }
@@ -228,7 +228,7 @@ pub fn has_line_break_text(text : String) -> Bool {
 
 ///|
 /// Dangerous shell text a model might type into a terminal: denied by the gate.
-pub fn dangerous_shell_text(text : String) -> Bool {
+fn dangerous_shell_text(text : String) -> Bool {
   let low = normalize_text(text)
   let flat = flat_words(low)
   // Shell words keep flags intact (split on whitespace only).
@@ -297,7 +297,7 @@ pub fn dangerous_shell_text(text : String) -> Bool {
 
 ///|
 /// "deny" | "confirm" | "" for another agent launch inside typed text.
-pub fn starts_agent(text : String) -> String {
+fn starts_agent(text : String) -> String {
   let low = normalize_text(text)
   let flat = flat_words(low)
   let mentions = flat.contains(" freefall run ") ||

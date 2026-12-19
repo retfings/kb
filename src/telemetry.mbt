@@ -10,20 +10,17 @@ pub fn SessionClock::new() -> SessionClock {
 }
 
 ///|
-pub fn SessionClock::now(self : SessionClock) -> Double {
+fn SessionClock::now(self : SessionClock) -> Double {
   now_s() - self.t0
 }
 
 ///|
-pub fn SessionClock::session_ms_to(
-  self : SessionClock,
-  abs_s : Double,
-) -> Double {
+fn SessionClock::session_ms_to(self : SessionClock, abs_s : Double) -> Double {
   abs_s - self.t0
 }
 
 ///|
-pub fn ms_between(a : Double?, b : Double?) -> Double? {
+fn ms_between(a : Double?, b : Double?) -> Double? {
   match (a, b) {
     (Some(x), Some(y)) => Some((y - x) * 1000.0)
     _ => None
@@ -51,7 +48,7 @@ pub struct ActionTiming {
 }
 
 ///|
-pub fn ActionTiming::new(
+fn ActionTiming::new(
   turn : Int32,
   index : Int32,
   command : String,
@@ -77,7 +74,7 @@ pub fn ActionTiming::new(
 }
 
 ///|
-pub struct TimingClocks {
+struct TimingClocks {
   observation : Double?
   transport : Double?
   inference : Double?
@@ -89,7 +86,7 @@ pub struct TimingClocks {
 }
 
 ///|
-pub fn ActionTiming::clocks(self : ActionTiming) -> TimingClocks {
+fn ActionTiming::clocks(self : ActionTiming) -> TimingClocks {
   let headers = match self.headers_t {
     Some(h) => Some(h)
     None => self.request_t
@@ -104,48 +101,6 @@ pub fn ActionTiming::clocks(self : ActionTiming) -> TimingClocks {
     line: ms_between(self.line_start_t, self.line_done_t),
     total: ms_between(self.frame_t, self.dispatched_t),
   }
-}
-
-///|
-fn opt_json(v : Double?) -> Json {
-  match v {
-    Some(x) => Json::number(x)
-    None => Json::null()
-  }
-}
-
-///|
-pub fn ActionTiming::to_json(self : ActionTiming) -> Json {
-  let c = self.clocks()
-  let clocks = Json::object({
-    "observation": opt_json(c.observation),
-    "transport": opt_json(c.transport),
-    "inference": opt_json(c.inference),
-    "dispatch": opt_json(c.dispatch),
-    "app_response": opt_json(c.app_response),
-    "feedback": opt_json(c.feedback),
-    "line": opt_json(c.line),
-    "total": opt_json(c.total),
-  })
-  Json::object({
-    "turn": Json::number(self.turn.to_double()),
-    "index": Json::number(self.index.to_double()),
-    "command": Json::string(self.command),
-    "frame_t": opt_json(self.frame_t),
-    "request_t": opt_json(self.request_t),
-    "headers_t": opt_json(self.headers_t),
-    "line_start_t": opt_json(self.line_start_t),
-    "line_done_t": opt_json(self.line_done_t),
-    "dispatched_t": opt_json(self.dispatched_t),
-    "app_response_t": opt_json(self.app_response_t),
-    "feedback_t": opt_json(self.feedback_t),
-    "verdict": Json::string(self.verdict),
-    "risk": opt_json(self.risk),
-    "risk_backend": Json::string(self.risk_backend),
-    "error": Json::string(self.error),
-    "skipped": Json::boolean(self.skipped),
-    "clocks": clocks,
-  })
 }
 
 ///|
@@ -284,9 +239,7 @@ pub fn Telemetry::close(self : Telemetry) -> Unit {
 
 ///|
 /// Read a JSONL run log. Returns events and a warning for a partial final line.
-pub async fn read_run_file(
-  path : String,
-) -> Result[(Array[Json], String?), String] {
+async fn read_run_file(path : String) -> Result[(Array[Json], String?), String] {
   let data = @fs.read_file(path) catch {
     _ => return Err("cannot read \{path}")
   }
@@ -319,7 +272,7 @@ pub async fn read_run_file(
 }
 
 ///|
-pub async fn latest_run_file(dir : String) -> Result[String, String] {
+async fn latest_run_file(dir : String) -> Result[String, String] {
   let names = @fs.readdir(dir) catch { _ => return Err("no runs in \{dir}") }
   let mut best = ""
   let mut best_mtime : Int64 = -1
@@ -354,4 +307,53 @@ pub fn Telemetry::session_id(self : Telemetry) -> String {
 ///|
 pub fn Telemetry::log_path(self : Telemetry) -> String {
   self.path
+}
+
+///|
+fn timing_event_fields(t : ActionTiming) -> Map[String, Json] {
+  let c = t.clocks()
+  let fields : Map[String, Json] = Map::new()
+  fields["turn"] = Json::number(t.turn.to_double())
+  fields["index"] = Json::number(t.index.to_double())
+  fields["command"] = Json::string(t.command)
+  fields["frame_t"] = opt_num(t.frame_t)
+  fields["request_t"] = opt_num(t.request_t)
+  fields["headers_t"] = opt_num(t.headers_t)
+  fields["line_start_t"] = opt_num(t.line_start_t)
+  fields["line_done_t"] = opt_num(t.line_done_t)
+  fields["dispatched_t"] = opt_num(t.dispatched_t)
+  fields["app_response_t"] = opt_num(t.app_response_t)
+  fields["feedback_t"] = opt_num(t.feedback_t)
+  fields["verdict"] = Json::string(t.verdict)
+  fields["risk"] = opt_num(t.risk)
+  fields["risk_backend"] = Json::string(t.risk_backend)
+  fields["error"] = Json::string(t.error)
+  fields["skipped"] = Json::boolean(t.skipped)
+  fields["clocks"] = Json::object({
+    "observation": opt_num(c.observation),
+    "transport": opt_num(c.transport),
+    "inference": opt_num(c.inference),
+    "dispatch": opt_num(c.dispatch),
+    "app_response": opt_num(c.app_response),
+    "feedback": opt_num(c.feedback),
+    "line": opt_num(c.line),
+    "total": opt_num(c.total),
+  })
+  fields
+}
+
+///|
+fn opt_num(v : Double?) -> Json {
+  match v {
+    Some(x) => Json::number(x)
+    None => Json::null()
+  }
+}
+
+///|
+fn opt_int(v : Int32?) -> Json {
+  match v {
+    Some(x) => Json::number(x.to_double())
+    None => Json::null()
+  }
 }

@@ -9,7 +9,7 @@
 
 ## 供应商抽象层（Provider Registry）
 
-`kb 0.4.0` 把原先硬编码的 DeepSeek-only provider 重构成声明式注册表（`src/providers_registry.mbt`）+ 两个统一适配器（`src/providers.mbt` 的 Chat Completions 流式 SSE、`src/realtime_provider.mbt` 的 Realtime WebSocket）+ fake provider。新增厂商通常只需在注册表加一条 preset；只有出现全新协议时才需要新 adapter。
+`kb 0.4.0` 把原先硬编码的 DeepSeek-only provider 重构成声明式注册表（`src/providers_registry.mbt`）+ 两个统一适配器（`src/chat_provider.mbt` 的 Chat Completions 流式 SSE / fake、`src/realtime_provider.mbt` 的 Realtime WebSocket）+ fake provider。新增厂商通常只需在注册表加一条 preset；只有出现全新协议时才需要新 adapter。
 
 ### Chat / 视觉模型（OpenAI Chat Completions 兼容，SSE 流式）
 
@@ -130,7 +130,7 @@
 - `ui/moon.mod` 新增：`justjavac/global_hotkey@0.1.6`、`moonbit-community/proton_auto_launch@0.12.0`、`justjavac/windows_subsystem@0.1.6`、`justjavac/clipboard@0.1.7`（Copy diagnostics）
 - Root `src/moon.pkg` 新增官方 `moonbitlang/async/websocket` 与 `moonbitlang/core/encoding/utf8`，实现 Gemini Live / OpenAI Realtime / Qwen Realtime 三个 WebSocket adapter（`src/realtime_provider.mbt`）
 - `ui/app/native_tray.c` 删除自写的 `RegisterHotKey` 热键注册与 HKCU Run 注册表读写代码（改由库负责；托盘、钩子、Overlay 等无替代部分继续保留自定义 FFI）
-- 实机验证：热键触发进入 Listening；勾选/取消自启分别写入/删除 `HKCU\...\Run` 的 `kb` 值（带引号 exe 路径）；`kb-ui.exe` PE subsystem 为 GUI(2)，启动无控制台窗口；`moon test` 29/29、UI 测试 3/3 通过；`scripts/realtime_smoke.py` 三个实时协议 + 图片输入全部通过本地 mock 验证
+- 实机验证：热键触发进入 Listening；勾选/取消自启分别写入/删除 `HKCU\...\Run` 的 `kb` 值（带引号 exe 路径）；`kb-ui.exe` PE subsystem 为 GUI(2)，启动无控制台窗口；`moon test` 31/31、UI 测试 3/3 通过；`scripts/realtime_smoke.py` 三个实时协议 + 图片输入全部通过本地 mock 验证
 
 ### 实时流模型调研（国内外免费/商用，2026-12）
 
@@ -146,10 +146,10 @@
 ### 架构设计与稳定性/错误反馈
 
 - **分层**：
-  - 领域层：`commands / gate / risk / instant / events / capture / live`（纯 MoonBit，命令解析、安全、执行规划）
-  - Provider 层：`providers_registry.mbt`（preset/校验/key/base URL 解析）→ `providers.mbt`（Chat SSE / Fake）或 `realtime_provider.mbt`（Realtime WebSocket）→ 统一 `Provider` API
-  - 会话层：`cmd/agent/main.mbt`（会话状态机、本地快捷路径、流式 planner、确认、重试、日志）
-  - 设备/UI 层：`ui/app/app.mbt`（非阻塞轮询、错误/诊断面板、模型切换）+ `native_*.c`（子进程桥、Overlay、托盘/钩子）+ `tools/voice`（本地 SAPI）
+  - 领域层：`command / command_parse / command_geometry / line_parser / gate / gate_rules / risk / instant_types / instant_text / instant_match / instant_plan / events / capture / live`（纯 MoonBit，命令解析、安全、执行规划）
+  - Provider 层：`providers_registry.mbt`（preset/校验/key/base URL 解析）→ `provider_types.mbt` / `chat_provider.mbt`（Chat SSE / Fake）或 `realtime_provider.mbt`（Realtime WebSocket），以及 `provider_ping.mbt`（ping/重试提示）、`provider_util.mbt`（base64/脱敏/URL）、`image_frame.mbt`（图片帧）→ 统一 `Provider` API
+  - 会话层：`cmd/agent/`（`main.mbt` NDJSON 主循环、`protocol.mbt` 事件输出与日志、`agent.mbt` 会话状态机、`planner.mbt` 流式 planner、`executor.mbt` 安全门与执行、`quick.mbt` 本地快捷路径）
+  - 设备/UI 层：`ui/app/`（`model.mbt` Model/Msg/update、`runtime.mbt` 实时轮询与错误/诊断面板中的状态同步、`views.mbt` 视图组件、`settings.mbt` 设置/托盘/热键、`state.mbt` 状态定义、`logo_canvas.mbt` 状态 Logo Canvas、`ffi.mbt` C FFI、`app.mbt` 入口订阅）+ `native_*.c` / `native_common.h`（子进程桥、Overlay、托盘/钩子）+ `tools/voice`（本地 SAPI）
 - **减少异常/静默失败**：
   - 外部调用全部返回 `Result`/事件化错误；provider 错误在发送前脱敏 API key；流式任务带取消与超时；确认/取消/停止会拒绝待确认动作并释放 held 输入
   - `kb-agent` 对瞬时模型错误（429/5xx/超时/连接/流断开）自动退避重试最多 2 次，并把 `retry` 事件与失败反馈带入下一轮
@@ -164,7 +164,14 @@
 
 - 本轮先完成架构拆分与抽象：Provider 注册表/适配器拆分、Realtime 协议独立成文件、agent 日志/重试/诊断与 UI 模型切换/错误面板；清理了旧 DeepSeek-only 封锁逻辑、`native_tray.c` 自写热键与注册表代码、重复的 provider payload/stream 分支。
 - **诚实说明**：在“功能不变 + 新增多 provider/实时流/诊断/日志”同时，一次性把全仓库代码量砍掉 50% 不能安全完成；当前新增的 provider 注册表、实时 adapter 和诊断 UI 反而增加了实现代码。已把可安全删除的重复/死代码清掉，并保留 29+3 测试通过。
-- 下一阶段瘦身路线（目标累计 -50%）：① 把 `cmd/agent` 与 `brain.mbt` 重复的 planner/executor 合并为 root 共享引擎（预计 -600~800 行）；② UI `app.mbt` 2300+ 行拆成声明式组件/卡片 helper 并合并重复布局（预计 -40%~50% UI 代码，功能不变）；③ 合并 `native_*.c` 重复 UTF-8/进程工具到公共头文件（预计 -200 行）；④ 用统一 provider/adapter 消除剩余 vendor 特判。需要分阶段跑回归测试，避免为了行数牺牲稳定性。
+- **2026-12 按 skills 重构**（`moonbit-refactoring` / `moonbit-agent-guide`，两轮）：
+  - 大文件按职责拆分（文件在 MoonBit 中只是组织单位，同包零语义变化）：`ui/app/app.mbt` 2441 行 → `ffi / state / settings / model / runtime / logo_canvas / views / realtime_card / app` 9 个文件（均 ≤ 607 行）；`cmd/agent/main.mbt` 1573 行 → `main / protocol / agent / executor / quick / planner` 6 个文件；`cmd/main/main.mbt` 647 行 → `main / cli_args / cmd_doctor / cmd_run / cmd_tools` 5 个文件；`providers.mbt` 1066 行 → `provider_types / provider_util / chat_provider / provider_ping / image_frame`；`commands.mbt` 1054 行 → `command / command_parse / command_geometry / line_parser`；`instant.mbt` 1002 行 → `instant_types / instant_text / instant_match / instant_plan`；`gate.mbt` 735 行 → `gate / gate_rules`；`brain.mbt` 拆出 `tasks.mbt`，计时 JSON helpers 移入 `telemetry.mbt`。
+  - 收缩 `retfings/kb` 公共 API：166 个公开符号 / 663 行 `pkg.generated.mbti` → 111 个符号 / 445 行，只保留 `cmd/main`、`cmd/agent` 真正使用的导出；删除 13 个无调用者的内部 helper。
+  - 共享引擎 helper 去重：`cmd/agent` 与 `brain` 共用 `join_recent_semicolon`、`make_turn_frame`、`make_turn_messages`、`provider_error_from_message`、`is_transient_error`（不再各写一份截图/上下文构建与瞬时错误判定）；agent 复用 `@kb.now_s()`；planner 用 `TurnFlags` + `dispatch_parsed` 合并流式与 flush 两段重复的命令分发；CLI 用 `finish_run` / `join_words` 合并重复收尾与拼词；UI 用 `key_status` / `any_env` / `provider_vendor` / `persist_tray` / `send_confirm` / `drain_proc_lines` 去重；realtime adapter 用 `rt_send` / `rt_emit` 统一发送与首 token 计时。
+  - Provider 统一：vendor 能力改为注册表字段 `ProviderPreset.disable_thinking`（`chat_payload` / `provider_ping` 不再直接判断 `vendor == "deepseek"`）；Chat 流式错误文案改用 `p.name`；移除 `deepseek_ping` 别名（统一走 `provider_ping`）与 `blip_delay` 中的 DeepSeek 专用字符串判断；共享 `chat_headers`。
+  - C FFI 去重：`ui/app/native_*.c` 与 `src/cmd/agent/native_agent.c` 重复的 UTF-8/宽字符/路径/文件探测工具（`kb_bytes_from_utf8`、`kb_widen`、`kb_file_exists_w`、`kb_exe_dir_w`、`kb_utf8_bytes_from_wide`）合并到根目录 `native_common.h`。
+  - 规模与验证：仓库非测试 MoonBit/C 代码净减约 251 行（15918 → 15667）；`moon fmt`、`moon check`（0 errors，warnings 152 → 144）、`moon test` 31/31、`moon build --target native` / `--release`、UI `moon test app --target native` 3/3、`agent_smoke.py` 与 `realtime_smoke.py` 全部通过；新增 `tasks_wbtest.mbt` 覆盖 `TaskStore` 与 `join_recent_semicolon`。
+- 下一阶段瘦身路线（目标累计 -50%）：① 继续把超长函数（`run_task` 约 600 行、`instant_match` 465 行、`parse_line` 约 370 行、`run_planner` 约 300 行）拆为更小的内部步骤/状态 struct；② 把 UI `realtime_card` / `view` 的大段字符串与卡片布局进一步抽成可复用 helper；③ 把 `providers_registry.mbt` 里剩余的 DeepSeek legacy key/base_url 兼容判断改为能力字段；④ 逐步清理 144 条既有 warning（多为 `.substring`/`Map::new()` 等 deprecated 写法）以支持 `moon check --deny-warn`。需要分阶段跑回归测试，避免为了行数牺牲稳定性。
 
 ### 下一步实现方式（按优先级）
 
@@ -212,7 +219,7 @@ sh ui/scripts/run_linux.sh
 ```powershell
 # 在 PowerShell 中
 $env:DEEPSEEK_API_KEY = "..."
-moon test                      # 29 个测试
+moon test                      # 31 个测试
 moon build --release           # 产物：_build/native/release/build/cmd/main/main.exe
 moon run src/cmd/main -- version
 ```
@@ -338,39 +345,63 @@ moon run src/cmd/main -- replay runs/kb-xxx.jsonl
 
 ## 架构
 
-MoonBit 侧只有一个库包 `retfings/kb`（`src/`）和一个可执行包 `src/cmd/main`：
+MoonBit 侧有一个库包 `retfings/kb`（`src/`）和两个可执行包 `src/cmd/main`、`src/cmd/agent`：
 
 ```
 moon.mod                     模块定义（retfings/kb；依赖 moonbitlang/async、justjavac/screenshots、
                              mizchi/image、justjavac/ffi）
+native_common.h              各 C FFI stub 共享的 UTF-8/宽字符/文件探测 helper
 src/
   types.mbt                  Message / Frame / Command / Verdict / Parsed
   keys.mbt                   key 规范化与组合键解析
   strutil.mbt                字符串、数字、引号、空白处理
   links.mbt                  instant_link / link_error
   tlds_data.mbt              IANA 根域 TLD 全量列表（与 freefall/tlds.py 一致）
-  commands.mbt               行命令语法、LineParser、0-1000 网格换算
+  command.mbt                命令常量、verb 判定
+  command_parse.mbt          行命令解析（parse_line 及数字/坐标/元素行辅助）
+  command_geometry.mbt       0-1000 网格换算、format_command、grid_to_frame、coordinate_space
+  line_parser.mbt            LineParser（流式切行/围栏）、命令访问器
   stream_guard.mbt           流式去重/乱序/重启/分歧保护
-  instant.mbt                即时命令匹配与规划
+  instant_types.mbt          Intent / LastScroll 与即时命令常量
+  instant_text.mbt           浏览器/快捷键/礼貌用语等文本辅助
+  instant_match.mbt          即时命令匹配
+  instant_plan.mbt           即时命令规划
   risk.mbt                   离线风险启发式（多语言词表）
   gate.mbt                   安全门：规则、组合键、阈值、确认状态、typed line
+  gate_rules.mbt             安全门规则检查与 verdict 流程
   events.mbt                 命令 -> OS 事件（dry-run 与 live 共享）
   capture.mbt                真实截图 -> PNG -> 缩放 -> JPEG -> Frame（社区库）
   live.mbt                   事件 -> 真实输入（自实现 Win32 C FFI 的 MoonBit 封装）
   native_live.c              user32 FFI stub（SetCursorPos / SendInput / GetAsyncKeyState）
   prompt.mbt                 系统提示词与每轮上下文
-  providers.mbt              provider 抽象、DeepSeek SSE、fake、base64、脱敏
+  provider_types.mbt         provider 类型、preset 构造、fake provider、名称/空间查询
+  provider_util.mbt          base64、脱敏、base URL 拆分、错误解析
+  chat_provider.mbt          Chat Completions payload / SSE 流、fake 流、provider_stream
+  provider_ping.mbt          provider_ping、blip 重试/瞬时错误判定/下一步提示
+  image_frame.mbt            图片帧加载与 PNG/JPEG 尺寸解析
   config.mbt                 配置加载、环境变量、decider 本地限定
-  providers_registry.mbt     声明式 provider 注册表（Chat/Realtime/Fake preset、key/base URL 解析、校验）
+  providers_registry.mbt     声明式 provider 注册表（preset 能力字段、key/base URL 解析、校验）
   realtime_provider.mbt      Gemini Live / OpenAI Realtime / Qwen Realtime WebSocket 适配器
-  telemetry.mbt              会话时钟、ActionTiming、JSONL、计时表
-  brain.mbt                  多轮规划循环、任务/笔记/反馈、安全门与执行
+  telemetry.mbt              会话时钟、ActionTiming、JSONL、计时表、计时事件字段
+  tasks.mbt                  内存任务列表 TaskStore
+  brain.mbt                  多轮规划循环、反馈、共享 turn frame/messages helper、安全门与执行
   ops.mbt                    replay、doctor 文案
-  *_wbtest.mbt               单元测试与异步集成测试
-  cmd/main/main.mbt          CLI：run / doctor / replay / instant / parse / providers / version
-  cmd/agent/main.mbt         常驻实时会话进程 kb-agent（NDJSON stdio）
+  *_wbtest.mbt               单元测试与异步集成测试（含 tasks_wbtest.mbt）
+  cmd/main/main.mbt          CLI 入口（子命令分发）
+  cmd/main/cli_args.mbt      用法/参数解析、viewport、providers 输出、join_words
+  cmd/main/cmd_doctor.mbt    doctor 子命令
+  cmd/main/cmd_run.mbt       run 子命令、finish_run 收尾、计时结果输出
+  cmd/main/cmd_tools.mbt     instant / parse 子命令
+  cmd/agent/main.mbt         kb-agent 入口与 NDJSON 主循环
+  cmd/agent/protocol.mbt     NDJSON 事件输出、JSON 辅助、日志
+  cmd/agent/agent.mbt        Agent 会话状态机与文本/确认处理
+  cmd/agent/executor.mbt     安全门、确认与命令执行器 Exec
+  cmd/agent/quick.mbt        本地快捷指令与屏幕/窗口问答
+  cmd/agent/planner.mbt      本地命令执行与流式 planner 循环
+  cmd/agent/native_agent.c   kb-agent 的 Win32 FFI（屏幕信息/日志/ShellExecute）
 ui/                          MoUI + Skia 跨平台桌面面板（独立模块 retfings/kb_ui）
-  app/                       Model/Msg/view、logo Canvas、native_runner.c、native_tray.c、native_agent.c、native_overlay.c
+  app/                       ffi / state / settings / model / runtime / logo_canvas / views / realtime_card / app（入口订阅）
+                             + native_runner.c、native_tray.c、native_agent.c、native_overlay.c
   windows_skia/ macos_skia/ linux_skia/   三平台入口
   scripts/                   run_windows.ps1 / run_macos.sh / run_linux.sh
 tools/voice/                 kb-voice.exe：本地 Windows SAPI 语音 helper（VoiceHelper.cs、build-voice.ps1、test-voice.ps1）
@@ -394,7 +425,7 @@ assets/
 moon test
 ```
 
-当前 29 个测试覆盖：命令解析/拒绝/围栏/norm1000、StreamGuard、即时命令与 URL 规则、风险词与安全门（含删除/关闭/发送组合键、多语言风险词、确认关闭后仍确认关闭快捷键、held 状态）、provider 注册表与多厂商校验、decider 本地限定、base64/base URL/脱敏、DeepSeek 请求体（网格、thinking disabled、图片 data URL、max_tokens）、fake 脚本多轮与 BOM、Windows VK 映射，blip 重试提示，以及 4 个异步 brain 集成测试（demo 全流程与 JSONL、危险输入拒绝后继续、`asked` 提前结束、确认判定与 `max_turns`）。
+当前 31 个测试覆盖：命令解析/拒绝/围栏/norm1000、StreamGuard、即时命令与 URL 规则、风险词与安全门（含删除/关闭/发送组合键、多语言风险词、确认关闭后仍确认关闭快捷键、held 状态）、provider 注册表与多厂商校验、decider 本地限定、base64/base URL/脱敏、DeepSeek 请求体（网格、thinking disabled、图片 data URL、max_tokens）、fake 脚本多轮与 BOM、Windows VK 映射，blip 重试提示，`TaskStore` 与 `join_recent_semicolon` 辅助测试，以及 4 个异步 brain 集成测试（demo 全流程与 JSONL、危险输入拒绝后继续、`asked` 提前结束、确认判定与 `max_turns`）。
 
 UI 另有 3 个测试（`cd ui && moon test app --target native`：C runner 真调用 kb CLI 跑通 fake:demo、Model 更新、实时事件/确认状态机）。
 

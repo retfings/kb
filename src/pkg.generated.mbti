@@ -7,109 +7,45 @@ import {
 }
 
 // Values
-pub let allowed_vendors : Array[String]
-
-pub fn base64_encode(Bytes) -> String
-
-pub fn blip_delay(ProviderErrorInfo) -> Double?
-
 pub fn build_context(String, Frame, Int32, Int32, String, Array[String], Array[String], String, Array[String], Bool, String) -> String
 
 pub async fn capture_screen_frame(Double, Int32, Int32, Int32) -> Result[Frame, String]
 
 pub async fn cmd_replay(String) -> Int32
 
-pub fn collapse_ws(String) -> String
+pub fn command_raw(Command) -> String
+
+pub fn command_text(Command) -> String
+
+pub fn command_verb(Command) -> String
 
 pub fn coordinate_space(String, String) -> String
-
-pub fn dangerous_shell_text(String) -> Bool
-
-pub async fn deepseek_ping(Config, String) -> Result[String, ProviderErrorInfo]
-
-pub fn default_config() -> Config
-
-pub let default_deepseek_base_url : String
-
-pub let default_notches : Int32
-
-pub let default_provider_spec : String
-
-pub fn describe_command(Command) -> String
-
-pub fn detect_platform() -> String
 
 pub let disabled_vendors_note : String
 
 pub fn doctor_lines(Config) -> Array[String]
 
-pub fn env_double(Array[String], Double) -> Double
-
-pub fn env_first(Array[String]) -> String?
-
-pub fn env_first_nonempty(Array[String], String) -> String
-
-pub fn env_int(Array[String], Int32) -> Int32
-
 pub fn exit_code_for_status(String) -> Int32
-
-pub let fake_default_script : String
-
-pub let fake_demo_script : String
 
 pub fn fmt1(Double) -> String
 
-pub fn fmt2(Double) -> String
-
 pub fn format_command(Command) -> String
-
-pub fn grid_len_to_px(Int32, Int32) -> Int32
 
 pub let grid_size : Int32
 
 pub fn grid_to_frame(Command, Int32, Int32) -> Parsed
 
-pub fn grid_to_px(Int32, Int32) -> Int32
-
 pub fn has_line_break_text(String) -> Bool
-
-pub fn image_dimensions(Bytes) -> (Int32, Int32)
-
-pub fn instant_link(String) -> String?
 
 pub fn instant_match(String, LastScroll?, Double, String, String) -> Intent?
 
 pub fn instant_plan(Intent, Int32, Int32, (Int32, Int32)?) -> Result[Array[String], String]
 
-pub fn is_imperative(String) -> Bool
-
-pub fn is_key_name(String) -> Bool
-
 pub fn is_known_verb(String) -> Bool
 
-pub fn is_modifier(String) -> Bool
+pub fn is_transient_error(String) -> Bool
 
-pub fn is_mutating(String) -> Bool
-
-pub fn is_num_token(String) -> Bool
-
-pub fn is_printable_str(String) -> Bool
-
-pub fn is_risky(String) -> Bool
-
-pub fn is_windows_host() -> Bool
-
-pub fn is_ws(Char) -> Bool
-
-pub async fn latest_run_file(String) -> Result[String, String]
-
-pub fn link_error(String) -> String?
-
-pub let link_invalid : String
-
-pub let link_refused : String
-
-pub fn live_double_escape() -> Bool
+pub fn join_recent_semicolon(Array[String], Int32) -> String
 
 pub fn live_screen_size() -> (Int32, Int32)
 
@@ -121,63 +57,19 @@ pub fn make_fake_provider(String, String?, Int32, Int32, Int32) -> FakeProvider
 
 pub async fn make_provider(Config) -> Result[Provider, String]
 
-pub let max_element_id : Int32
+pub async fn make_turn_frame(Config, Frame, Int32, Double) -> Result[Frame, String]
 
-pub let max_instant_open_chars : Int32
-
-pub let max_label_chars : Int32
-
-pub let max_notches : Int32
-
-pub let max_open_chars : Int32
-
-pub let max_pages : Int32
-
-pub let max_pending_chunks : Int32
-
-pub let max_point_chars : Int32
-
-pub let max_type_chars : Int32
-
-pub let max_wait_ms : Int32
-
-pub let min_copy_px : Int32
-
-pub fn model_space(String) -> String
-
-pub fn ms_between(Double?, Double?) -> Double?
-
-pub fn next_step_hint(ProviderErrorInfo) -> String?
+pub fn make_turn_messages(String, Frame, Int32, Int32, String, Array[String], Array[String], String, Array[String], Bool, String, String, String) -> (String, Array[Message])
 
 pub let norm1000_space : String
 
-pub fn normalize_key(String) -> String?
-
-pub fn normalize_text(String) -> String
-
-pub let notch_px : Int32
-
 pub fn now_s() -> Double
 
-pub fn pad_left(String, Int32) -> String
-
-pub fn pad_right(String, Int32) -> String
-
-pub let page_fraction : Double
-
-pub fn parse_all(String, Int32, Int32, String) -> Array[Parsed]
-
-pub fn parse_combo(String) -> Array[String]?
-
 pub fn parse_line(String, Int32, Int32, Int32, Bool) -> Parsed?
-
-pub fn parse_num_token(String) -> Int32?
 
 pub let pixels_space : String
 
 pub fn plan_events(Command, HeldState) -> Array[OSEvent]
-
-pub fn platform_display_name(String) -> String
 
 pub async fn post_live_events(Array[OSEvent], Frame, Bool) -> LiveOutcome
 
@@ -185,7 +77,15 @@ pub fn provider_display(String, String) -> String
 
 pub fn provider_enabled(String) -> Bool
 
+pub fn provider_error_from_message(String) -> ProviderErrorInfo
+
+pub fn provider_error_message(ProviderErrorInfo) -> String
+
+pub fn provider_key_present(String) -> Bool
+
 pub fn provider_name(Provider) -> String
+
+pub async fn provider_ping(Config, String) -> Result[String, ProviderErrorInfo]
 
 pub fn provider_space(Provider) -> String
 
@@ -193,45 +93,15 @@ pub async fn provider_stream(Provider, Array[Message], Frame?, Int32, ProviderTi
 
 pub fn quote_text(String) -> String
 
-pub async fn read_run_file(String) -> Result[(Array[@json.Json], String?), String]
-
-pub fn redact_text(String, String?) -> String
-
 pub fn release_all(HeldState) -> Array[OSEvent]
-
-pub fn remove_prefix_ci(String, String) -> String
-
-pub let repeat_window_s : Double
-
-pub fn risk_level(String) -> Double
 
 pub fn risk_score(String) -> Double
 
-pub fn round0(Double) -> String
-
 pub async fn run_task(Config, Provider, String, Frame, Telemetry, SessionClock) -> RunResult
-
-pub let scroll_px_per_line : Int32
-
-pub fn split_base_url(String) -> (String, String)
 
 pub fn split_spec(String) -> (String, String)
 
-pub fn split_tokens(String) -> Array[String]
-
-pub fn split_words(String) -> Array[String]
-
-pub fn starts_agent(String) -> String
-
-pub fn starts_like_num(String) -> Bool
-
-pub fn str_contains_one_of(String, Array[String]) -> Bool
-
-pub fn strip_prefix_ci(String, String) -> String?
-
-pub fn strip_suffix_ci(String, String) -> String?
-
-pub fn strip_trailing_chars(String, String) -> String
+pub fn system_message(String) -> Message
 
 pub fn system_prompt(String, String, String) -> String
 
@@ -239,21 +109,17 @@ pub fn timing_table(Array[ActionTiming]) -> String
 
 pub fn trim_str(String) -> String
 
-pub let type_chunk : Int32
-
-pub fn typed_key(Char) -> String
-
-pub fn unquote_text(String) -> String
-
-pub fn unterminated_quote(String) -> Bool
+pub fn user_message(String) -> Message
 
 pub fn validate_decider_spec(String) -> Result[String, String]
 
 pub fn validate_provider_spec(String) -> Result[(String, String), String]
 
-pub fn version() -> String
+pub fn verdict_action(Verdict) -> String
 
-pub fn windows_vk(String) -> (Int32, Bool)
+pub fn verdict_reason(Verdict) -> String
+
+pub fn version() -> String
 
 // Errors
 
@@ -276,9 +142,16 @@ pub struct ActionTiming {
   mut error : String
   mut skipped : Bool
 }
-pub fn ActionTiming::clocks(Self) -> TimingClocks
-pub fn ActionTiming::new(Int32, Int32, String) -> Self
-pub fn ActionTiming::to_json(Self) -> @json.Json
+
+pub struct ChatProvider {
+  vendor : String
+  model : String
+  api_key : String?
+  base_url : String
+  name : String
+  coordinate_space : String
+  disable_thinking : Bool
+}
 
 pub(all) struct Command {
   verb : String
@@ -305,7 +178,6 @@ pub(all) struct Command {
   mut label : String
   mut op : String
 }
-pub fn Command::new(String, String, Int32) -> Self
 
 pub(all) struct Config {
   mut provider : String
@@ -340,20 +212,7 @@ pub(all) struct Config {
   mut jpeg_quality : Int32
 }
 
-pub struct DeepSeekProvider {
-  model : String
-  api_key : String?
-  base_url : String
-  name : String
-  coordinate_space : String
-}
-
-pub struct Delta {
-  text : String
-  offset : Int32
-  attempt : Int32
-}
-pub fn Delta::new(String, Int32, Int32) -> Self
+type Delta
 
 pub struct FakeProvider {
   model : String
@@ -374,7 +233,6 @@ pub(all) struct Frame {
   mut image_b64 : String?
   mut mime : String
 }
-pub fn Frame::describe(Self) -> String
 pub fn Frame::new(Int32, Int32, Double, Int32) -> Self
 
 pub struct HeldState {
@@ -445,10 +303,10 @@ pub(all) enum Parsed {
   Cmd(Command)
   Rej(Rejected)
 }
-pub fn Parsed::raw(Self) -> String
 
 pub(all) enum Provider {
-  DeepSeek(DeepSeekProvider)
+  Chat(ChatProvider)
+  Realtime(RealtimeProvider)
   Fake(FakeProvider)
 }
 
@@ -457,6 +315,11 @@ pub struct ProviderErrorInfo {
   status : Int32?
   retry_after : Double?
 }
+
+#derive(Eq)
+type ProviderKind
+
+type ProviderPreset
 
 pub struct ProviderTiming {
   mut request_start : Double
@@ -468,6 +331,22 @@ pub struct ProviderTiming {
   mut truncated : Bool
 }
 pub fn ProviderTiming::new() -> Self
+
+pub(all) enum RealtimeProtocol {
+  GeminiLive
+  OpenAIRealtime
+  QwenRealtime
+}
+
+pub struct RealtimeProvider {
+  protocol : RealtimeProtocol
+  vendor : String
+  model : String
+  api_key : String?
+  base_url : String
+  name : String
+  coordinate_space : String
+}
 
 #derive(Eq, Show)
 pub(all) struct Rejected {
@@ -497,26 +376,14 @@ pub struct SafetyGate {
   mode : String
 }
 pub fn SafetyGate::assess(Self, Command, String, String) -> Verdict
-pub fn SafetyGate::chords(Self) -> Bool
-pub fn SafetyGate::closes(Self, Command) -> String?
 pub fn SafetyGate::commit(Self, Command, Verdict) -> Unit
-pub fn SafetyGate::enters_line(Self, Command) -> Bool
 pub fn SafetyGate::finalize_verdict(Self, Command, Verdict) -> Verdict
-pub fn SafetyGate::held_keys(Self) -> Array[String]
-pub fn SafetyGate::keys_down(Self, Command) -> Array[String]
-pub fn SafetyGate::line_check(Self, Command) -> Verdict?
-pub fn SafetyGate::needs_risk_check(Self, Command) -> Bool
 pub fn SafetyGate::new(Bool, Bool, String, Double, String) -> Self
-pub fn SafetyGate::rule_check(Self, Command) -> Verdict?
-pub fn SafetyGate::text_rules(Self, String) -> Verdict?
-pub fn SafetyGate::track_line(Self, Command) -> Unit
 
 pub struct SessionClock {
   t0 : Double
 }
 pub fn SessionClock::new() -> Self
-pub fn SessionClock::now(Self) -> Double
-pub fn SessionClock::session_ms_to(Self, Double) -> Double
 
 pub struct StreamGuard {
   mut text : String
@@ -528,10 +395,7 @@ pub struct StreamGuard {
   mut restarts : Int32
   mut diverged : String?
 }
-pub fn StreamGuard::diverged_reason(Self) -> String?
-pub fn StreamGuard::feed(Self, Delta) -> String
 pub fn StreamGuard::feed_plain(Self, String) -> String
-pub fn StreamGuard::missing(Self) -> Int32
 pub fn StreamGuard::new() -> Self
 
 pub struct TaskItem {
@@ -546,11 +410,9 @@ pub struct TaskStore {
   mut next_id : Int32
   mut active_id : Int32?
 }
-pub fn TaskStore::activate(Self, Int32) -> Bool
 pub fn TaskStore::active_notes(Self) -> Array[String]
 pub fn TaskStore::add(Self, String) -> TaskItem
 pub fn TaskStore::apply(Self, Command) -> String
-pub fn TaskStore::done(Self, Int32) -> Bool
 pub fn TaskStore::new() -> Self
 pub fn TaskStore::note_active(Self, String) -> Unit
 pub fn TaskStore::summary(Self) -> String
@@ -567,16 +429,7 @@ pub fn Telemetry::log_path(Self) -> String
 pub async fn Telemetry::new(String, SessionClock, Bool) -> Self
 pub fn Telemetry::session_id(Self) -> String
 
-pub struct TimingClocks {
-  observation : Double?
-  transport : Double?
-  inference : Double?
-  dispatch : Double?
-  app_response : Double?
-  feedback : Double?
-  line : Double?
-  total : Double?
-}
+type TimingClocks
 
 pub struct Verdict {
   action : String
@@ -586,10 +439,6 @@ pub struct Verdict {
   mut backend : String
   fast : Bool
 }
-pub fn Verdict::allow(String) -> Self
-pub fn Verdict::confirm(String) -> Self
-pub fn Verdict::deny(String) -> Self
-pub fn Verdict::new(String, String) -> Self
 
 // Type aliases
 

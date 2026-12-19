@@ -1,4 +1,4 @@
-#include <moonbit.h>
+#include "../../native_common.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,48 +11,20 @@ MOONBIT_FFI_EXPORT int32_t kb_ui_last_exit_code(void) {
   return kb_ui_last_exit;
 }
 
-static moonbit_bytes_t bytes_from_utf8(const char *data, size_t len) {
-  moonbit_bytes_t out = moonbit_make_bytes_raw((int32_t)len);
-  if (len > 0 && data != NULL) {
-    memcpy(out, data, len);
-  }
-  return out;
-}
-
 #if defined(_WIN32) || defined(_WIN64)
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 
-static wchar_t *kb_widen(const char *s) {
-  if (s == NULL) {
-    return NULL;
-  }
-  int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
-  if (n <= 0) {
-    return NULL;
-  }
-  wchar_t *w = (wchar_t *)malloc((size_t)n * sizeof(wchar_t));
-  if (w != NULL) {
-    MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n);
-  }
-  return w;
-}
-
 static moonbit_bytes_t kb_error_w(const wchar_t *wmsg, int32_t code) {
   kb_ui_last_exit = code;
   char buf[1024];
   int n = WideCharToMultiByte(CP_UTF8, 0, wmsg, -1, buf, sizeof(buf), NULL, NULL);
   if (n <= 0) {
-    return bytes_from_utf8("kb_ui error\n", 12);
+    return kb_bytes_from_utf8("kb_ui error\n", 12);
   }
-  return bytes_from_utf8(buf, (size_t)(n - 1));
-}
-
-static int kb_file_exists_w(const wchar_t *path) {
-  DWORD attr = GetFileAttributesW(path);
-  return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
+  return kb_bytes_from_utf8(buf, (size_t)(n - 1));
 }
 
 MOONBIT_FFI_EXPORT moonbit_bytes_t kb_ui_resolve_cli(void) {
@@ -63,34 +35,17 @@ MOONBIT_FFI_EXPORT moonbit_bytes_t kb_ui_resolve_cli(void) {
       int ok = kb_file_exists_w(w);
       free(w);
       if (ok) {
-        return bytes_from_utf8(env, strlen(env));
+        return kb_bytes_from_utf8(env, strlen(env));
       }
     }
   }
   /* Installed layout: kb.exe sits next to kb-ui.exe. */
-  {
-    wchar_t exe_path[MAX_PATH + 4];
-    DWORD n = GetModuleFileNameW(NULL, exe_path, MAX_PATH + 1);
-    if (n > 0 && n < MAX_PATH + 1) {
-      wchar_t *slash = wcsrchr(exe_path, L'\\');
-      if (slash != NULL) {
-        wchar_t sibling[MAX_PATH + 16];
-        size_t dir_len = (size_t)(slash - exe_path + 1);
-        if (dir_len + 7 < MAX_PATH + 16) {
-          wmemcpy(sibling, exe_path, dir_len);
-          wcscpy(sibling + dir_len, L"kb.exe");
-          if (kb_file_exists_w(sibling)) {
-            int k = WideCharToMultiByte(CP_UTF8, 0, sibling, -1, NULL, 0, NULL, NULL);
-            if (k > 0) {
-              char buf[1024];
-              if (k <= (int)sizeof(buf)) {
-                WideCharToMultiByte(CP_UTF8, 0, sibling, -1, buf, sizeof(buf), NULL, NULL);
-                return bytes_from_utf8(buf, (size_t)(k - 1));
-              }
-            }
-          }
-        }
-      }
+  wchar_t exe_dir[MAX_PATH + 4];
+  if (kb_exe_dir_w(exe_dir, MAX_PATH + 4) == 0) {
+    wchar_t sibling[MAX_PATH + 16];
+    swprintf(sibling, MAX_PATH + 16, L"%ls\\kb.exe", exe_dir);
+    if (kb_file_exists_w(sibling)) {
+      return kb_utf8_bytes_from_wide(sibling);
     }
   }
   const wchar_t *candidates[] = {
@@ -103,17 +58,10 @@ MOONBIT_FFI_EXPORT moonbit_bytes_t kb_ui_resolve_cli(void) {
   };
   for (int i = 0; candidates[i] != NULL; i++) {
     if (kb_file_exists_w(candidates[i])) {
-      int n = WideCharToMultiByte(CP_UTF8, 0, candidates[i], -1, NULL, 0, NULL, NULL);
-      if (n > 0) {
-        char buf[1024];
-        if (n <= (int)sizeof(buf)) {
-          WideCharToMultiByte(CP_UTF8, 0, candidates[i], -1, buf, sizeof(buf), NULL, NULL);
-          return bytes_from_utf8(buf, (size_t)(n - 1));
-        }
-      }
+      return kb_utf8_bytes_from_wide(candidates[i]);
     }
   }
-  return bytes_from_utf8("", 0);
+  return kb_bytes_from_utf8("", 0);
 }
 
 MOONBIT_FFI_EXPORT moonbit_bytes_t kb_ui_run(
@@ -280,7 +228,7 @@ MOONBIT_FFI_EXPORT moonbit_bytes_t kb_ui_run(
   CloseHandle(pi.hThread);
   DeleteFileW(task_file);
   kb_ui_last_exit = (int32_t)code;
-  moonbit_bytes_t out = bytes_from_utf8(buf == NULL ? "" : buf, len);
+  moonbit_bytes_t out = kb_bytes_from_utf8(buf == NULL ? "" : buf, len);
   free(buf);
   return out;
 }
@@ -298,7 +246,7 @@ static int kb_file_exists(const char *path) {
 MOONBIT_FFI_EXPORT moonbit_bytes_t kb_ui_resolve_cli(void) {
   const char *env = getenv("KB_CLI");
   if (env != NULL && env[0] != '\0' && kb_file_exists(env)) {
-    return bytes_from_utf8(env, strlen(env));
+    return kb_bytes_from_utf8(env, strlen(env));
   }
   /* Installed layout: kb sits next to the UI executable. */
   {
@@ -321,7 +269,7 @@ MOONBIT_FFI_EXPORT moonbit_bytes_t kb_ui_resolve_cli(void) {
         char sibling[1200];
         snprintf(sibling, sizeof(sibling), "%s/kb", exe_path);
         if (kb_file_exists(sibling)) {
-          return bytes_from_utf8(sibling, strlen(sibling));
+          return kb_bytes_from_utf8(sibling, strlen(sibling));
         }
       }
     }
@@ -336,10 +284,10 @@ MOONBIT_FFI_EXPORT moonbit_bytes_t kb_ui_resolve_cli(void) {
   };
   for (int i = 0; candidates[i] != NULL; i++) {
     if (kb_file_exists(candidates[i])) {
-      return bytes_from_utf8(candidates[i], strlen(candidates[i]));
+      return kb_bytes_from_utf8(candidates[i], strlen(candidates[i]));
     }
   }
-  return bytes_from_utf8("", 0);
+  return kb_bytes_from_utf8("", 0);
 }
 
 static void shell_quote(const char *in, char *out, size_t cap) {
@@ -376,7 +324,7 @@ MOONBIT_FFI_EXPORT moonbit_bytes_t kb_ui_run(
   if (kb_path == NULL || kb_path[0] == '\0') {
     kb_ui_last_exit = -1;
     const char *msg = "kb CLI path is empty. Set KB_CLI or edit the CLI path field.";
-    return bytes_from_utf8(msg, strlen(msg));
+    return kb_bytes_from_utf8(msg, strlen(msg));
   }
   if (task == NULL) task = "";
   if (provider == NULL) provider = "fake:demo";
@@ -393,7 +341,7 @@ MOONBIT_FFI_EXPORT moonbit_bytes_t kb_ui_run(
   if (f == NULL) {
     kb_ui_last_exit = -1;
     const char *msg = "cannot create temporary task file";
-    return bytes_from_utf8(msg, strlen(msg));
+    return kb_bytes_from_utf8(msg, strlen(msg));
   }
   fwrite(task, 1, strlen(task), f);
   fclose(f);
@@ -418,7 +366,7 @@ MOONBIT_FFI_EXPORT moonbit_bytes_t kb_ui_run(
     unlink(task_file);
     kb_ui_last_exit = -1;
     const char *msg = "cannot start kb CLI. Build it first or set KB_CLI.";
-    return bytes_from_utf8(msg, strlen(msg));
+    return kb_bytes_from_utf8(msg, strlen(msg));
   }
   char *buf = NULL;
   size_t len = 0;
@@ -444,7 +392,7 @@ MOONBIT_FFI_EXPORT moonbit_bytes_t kb_ui_run(
   } else {
     kb_ui_last_exit = -1;
   }
-  moonbit_bytes_t out = bytes_from_utf8(buf == NULL ? "" : buf, len);
+  moonbit_bytes_t out = kb_bytes_from_utf8(buf == NULL ? "" : buf, len);
   free(buf);
   return out;
 }

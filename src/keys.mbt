@@ -12,7 +12,7 @@ let key_names : Array[String] = [
 ]
 
 ///|
-pub fn is_modifier(key : String) -> Bool {
+fn is_modifier(key : String) -> Bool {
   match key {
     "cmd"
     | "shift"
@@ -28,7 +28,7 @@ pub fn is_modifier(key : String) -> Bool {
 }
 
 ///|
-pub fn is_key_name(k : String) -> Bool {
+fn is_key_name(k : String) -> Bool {
   key_names.contains(k)
 }
 
@@ -71,7 +71,7 @@ fn key_alias(k : String) -> String {
 
 ///|
 /// Canonical key name, or None when unknown.
-pub fn normalize_key(name : String) -> String? {
+fn normalize_key(name : String) -> String? {
   let k = name.trim().to_lower().to_owned()
   if k.is_empty() {
     return None
@@ -89,7 +89,7 @@ pub fn normalize_key(name : String) -> String? {
 
 ///|
 /// "cmd+shift+t" -> ["cmd", "shift", "t"]; None if any key is unknown.
-pub fn parse_combo(combo : String) -> Array[String]? {
+fn parse_combo(combo : String) -> Array[String]? {
   let text = combo.trim().to_owned()
   if text == "+" {
     return None

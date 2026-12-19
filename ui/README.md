@@ -69,7 +69,7 @@ cd ui
 moon test app --target native
 ```
 
-2 个测试：通过 C runner 真正调用 kb CLI 跑通 `fake:demo`，以及 Model 状态更新。
+3 个测试：通过 C runner 真正调用 kb CLI 跑通 `fake:demo`、Model 状态更新，以及实时 agent 事件对 state / transcript / confirm 的更新。
 
 ## Windows MSI
 
@@ -82,13 +82,22 @@ ui/
   moon.mod                 独立模块 retfings/kb_ui（依赖 moui、moui_skia_renderer、ffi、global_hotkey、proton_auto_launch、windows_subsystem）
   moon.work?               （不需要；在 ui/ 目录内独立构建）
   app/
-    app.mbt                Model / Msg / update / view / realtime card / logo Canvas / status / task / output
+    ffi.mbt                extern "C" FFI 声明与 decode_utf8
+    state.mbt              KbState 定义、key/label/颜色/徽章映射
+    settings.mbt           热键、autostart、provider/key 判定、设置持久化、托盘同步
+    model.mbt              Rt / Model / Msg、with_model、Model::new、update、run_task
+    runtime.mbt            JSON/发送辅助、overlay 同步、agent/voice 事件、轮询、start_shell/stop_shell
+    logo_canvas.mbt        状态 Logo Canvas 绘制
+    views.mbt              左侧文本/图标 helper、variant_if 与主 view 视图组件
+    realtime_card.mbt      实时语音 & Computer Use 卡片（realtime_card）
+    app.mbt                poll_timer_source / subscriptions / program 入口
     native_runner.c        跨平台子进程 runner（Windows CreateProcessW；POSIX popen）+ CLI 路径探测
     native_agent.c         实时子进程桥（kb-agent / kb-voice 管道队列）+ 20Hz timer
     native_overlay.c       Companion Overlay（置顶、点击穿透、SetWindowDisplayAffinity 排除截图）
     native_tray.c          Windows 托盘、热键、Esc×2、键鼠接管钩子、autostart、设置读写
     moon.pkg               依赖 moui、views、views/common @paint、services、json、utf8、env、ffi、global_hotkey、proton_auto_launch；native-stub
     app_wbtest.mbt         单测
+  ../native_common.h       UI 与 kb-agent C stub 共享的 UTF-8/宽字符/文件探测 helper
   windows_skia/             Windows 入口（backend/windows + Skia D3D12/raster）
   macos_skia/               macOS 入口（backend/macos + Skia Metal/raster）
   linux_skia/               Linux 入口（backend/linux + Skia Wayland/raster）

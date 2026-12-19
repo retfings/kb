@@ -1,10 +1,10 @@
 ///|
 /// Runtime configuration. LLM providers come from the registry in
 /// `providers_registry.mbt`; deciders remain offline-only.
-pub let default_provider_spec : String = "deepseek:deepseek-flash"
+let default_provider_spec : String = "deepseek:deepseek-flash"
 
 ///|
-pub let default_deepseek_base_url : String = "https://api.deepseek.com"
+let default_deepseek_base_url : String = "https://api.deepseek.com"
 
 ///|
 pub let disabled_vendors_note : String = "remote deciders, anthropic/claude SDK vendors not listed in the registry, local vLLM/Ollama servers (register via openai-compatible + KB_BASE_URL if needed)"
@@ -44,7 +44,7 @@ pub(all) struct Config {
 }
 
 ///|
-pub fn default_config() -> Config {
+fn default_config() -> Config {
   {
     provider: default_provider_spec,
     decider: "local",
@@ -80,7 +80,7 @@ pub fn default_config() -> Config {
 }
 
 ///|
-pub fn env_first(names : Array[String]) -> String? {
+fn env_first(names : Array[String]) -> String? {
   for n in names {
     match @env.get_env_var(n) {
       Some(v) => if !v.is_empty() { return Some(v) }
@@ -91,7 +91,7 @@ pub fn env_first(names : Array[String]) -> String? {
 }
 
 ///|
-pub fn env_first_nonempty(names : Array[String], default : String) -> String {
+fn env_first_nonempty(names : Array[String], default : String) -> String {
   match env_first(names) {
     Some(v) => v
     None => default
@@ -99,7 +99,7 @@ pub fn env_first_nonempty(names : Array[String], default : String) -> String {
 }
 
 ///|
-pub fn env_int(names : Array[String], default : Int32) -> Int32 {
+fn env_int(names : Array[String], default : Int32) -> Int32 {
   match env_first(names) {
     Some(v) => @string.parse_int(v) catch { _ => default }
     None => default
@@ -107,7 +107,7 @@ pub fn env_int(names : Array[String], default : Int32) -> Int32 {
 }
 
 ///|
-pub fn env_double(names : Array[String], default : Double) -> Double {
+fn env_double(names : Array[String], default : Double) -> Double {
   match env_first(names) {
     Some(v) => @string.parse_double(v) catch { _ => default }
     None => default
@@ -115,7 +115,7 @@ pub fn env_double(names : Array[String], default : Double) -> Double {
 }
 
 ///|
-pub fn detect_platform() -> String {
+fn detect_platform() -> String {
   match env_first(["KB_PLATFORM", "FREEFALL_PLATFORM"]) {
     Some(p) => p.to_lower()
     None =>
@@ -131,14 +131,6 @@ pub fn detect_platform() -> String {
           }
         None => "windows"
       }
-  }
-}
-
-///|
-pub fn is_windows_host() -> Bool {
-  match @env.get_env_var("OS") {
-    Some(os) => os.to_lower().contains("windows")
-    None => true
   }
 }
 

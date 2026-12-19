@@ -1,7 +1,7 @@
 // kb Companion Overlay: a top-center, always-on-top, click-through status card
 // drawn with GDI. It is excluded from screen capture so the agent never sees
 // its own overlay. Windows-only for now (POSIX stubs below).
-#include <moonbit.h>
+#include "../../native_common.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,15 +36,6 @@ static int g_level = 0;
 static int g_listening = 0;
 static int g_live = 0;
 static int g_visible = 0;
-
-static wchar_t *kb_ov_widen(const char *s) {
-  if (s == NULL) return NULL;
-  int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
-  if (n <= 0) return NULL;
-  wchar_t *w = (wchar_t *)malloc((size_t)n * sizeof(wchar_t));
-  if (w != NULL) MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n);
-  return w;
-}
 
 static const wchar_t *kb_state_label(const char *state) {
   if (strcmp(state, "listening") == 0) return L"Listening";
@@ -277,7 +268,7 @@ MOONBIT_FFI_EXPORT int32_t kb_overlay_update(
   const char *icon_path = icon_path_b == NULL ? "" : (const char *)icon_path_b;
   HICON new_icon = NULL;
   if (icon_path[0] != '\0') {
-    wchar_t *wpath = kb_ov_widen(icon_path);
+    wchar_t *wpath = kb_widen(icon_path);
     if (wpath != NULL) {
       int sz = kb_ov_scaled(96);
       new_icon = (HICON)LoadImageW(NULL, wpath, IMAGE_ICON, sz, sz, LR_LOADFROMFILE);
@@ -288,13 +279,13 @@ MOONBIT_FFI_EXPORT int32_t kb_overlay_update(
     if (g_overlay_icon_next != NULL) DestroyIcon(g_overlay_icon_next);
     g_overlay_icon_next = new_icon;
   }
-  wchar_t *cap = kb_ov_widen(caption_b == NULL ? "" : (const char *)caption_b);
+  wchar_t *cap = kb_widen(caption_b == NULL ? "" : (const char *)caption_b);
   if (cap != NULL) {
     wcsncpy(g_caption, cap, 1023);
     g_caption[1023] = L'\0';
     free(cap);
   }
-  wchar_t *hint = kb_ov_widen(hint_b == NULL ? "" : (const char *)hint_b);
+  wchar_t *hint = kb_widen(hint_b == NULL ? "" : (const char *)hint_b);
   if (hint != NULL) {
     wcsncpy(g_hint, hint, 1023);
     g_hint[1023] = L'\0';

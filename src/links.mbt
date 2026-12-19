@@ -1,10 +1,10 @@
 ///|
 /// URL rules for `open`. No DNS, network calls or application lookup.
 /// Ported from freefall/open_links.py (uses the full IANA TLD list).
-pub let link_refused : String = "open_scheme_refused: use an HTTP or HTTPS link or a mailto draft"
+let link_refused : String = "open_scheme_refused: use an HTTP or HTTPS link or a mailto draft"
 
 ///|
-pub let link_invalid : String = "open_invalid_url: check the address and encode spaces as %20"
+let link_invalid : String = "open_invalid_url: check the address and encode spaces as %20"
 
 ///|
 fn is_ascii_alpha(c : Char) -> Bool {
@@ -107,7 +107,7 @@ fn all_digits(s : String) -> Bool {
 /// A bare name becomes an https link only when it parses as a host whose
 /// top-level domain is real (IANA root zone): "budget.csv" or "Notes" stay
 /// names for the client to resolve as an app or folder.
-pub fn instant_link(name : String) -> String? {
+fn instant_link(name : String) -> String? {
   let host = match name.find_by(c => c == '/' || c == '#' || c == '?') {
     Some(i) => name.substring(start=0, end=i)
     None => name
@@ -315,7 +315,7 @@ fn valid_http(name : String) -> Bool {
 
 ///|
 /// Plain app and folder names are resolved by the client as before.
-pub fn link_error(name : String) -> String? {
+fn link_error(name : String) -> String? {
   let n = name.trim().to_owned()
   if !has_scheme(n) {
     return None

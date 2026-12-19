@@ -1,6 +1,5 @@
 import {
   "retfings/kb",
-  "moonbitlang/core/env",
   "moonbitlang/core/json",
   "moonbitlang/core/string",
   "moonbitlang/core/encoding/utf8",

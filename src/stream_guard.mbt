@@ -2,14 +2,14 @@
 /// A text delta that says where it belongs: offset in the reply text for this
 /// attempt. Plain transport chunks don't use it; tests and reconnecting
 /// providers can.
-pub struct Delta {
+struct Delta {
   text : String
   offset : Int32
   attempt : Int32
 }
 
 ///|
-pub fn Delta::new(text : String, offset : Int32, attempt : Int32) -> Delta {
+fn Delta::new(text : String, offset : Int32, attempt : Int32) -> Delta {
   { text, offset, attempt, }
 }
 
@@ -27,7 +27,7 @@ pub struct StreamGuard {
 }
 
 ///|
-pub let max_pending_chunks : Int32 = 256
+let max_pending_chunks : Int32 = 256
 
 ///|
 pub fn StreamGuard::new() -> StreamGuard {
@@ -44,7 +44,7 @@ pub fn StreamGuard::new() -> StreamGuard {
 }
 
 ///|
-pub fn StreamGuard::missing(self : StreamGuard) -> Int32 {
+fn StreamGuard::missing(self : StreamGuard) -> Int32 {
   self.pending.length()
 }
 
@@ -59,7 +59,7 @@ pub fn StreamGuard::feed_plain(self : StreamGuard, chunk : String) -> String {
 }
 
 ///|
-pub fn StreamGuard::feed(self : StreamGuard, chunk : Delta) -> String {
+fn StreamGuard::feed(self : StreamGuard, chunk : Delta) -> String {
   match self.diverged {
     Some(_) => return ""
     None => ()
@@ -188,6 +188,6 @@ fn StreamGuard::stop(self : StreamGuard, why : String) -> String {
 }
 
 ///|
-pub fn StreamGuard::diverged_reason(self : StreamGuard) -> String? {
+fn StreamGuard::diverged_reason(self : StreamGuard) -> String? {
   self.diverged
 }

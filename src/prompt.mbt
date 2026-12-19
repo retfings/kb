@@ -1,6 +1,6 @@
 ///|
 /// Planner prompt and per-turn context (ported from freefall/brain/prompt.py).
-pub fn platform_display_name(platform : String) -> String {
+fn platform_display_name(platform : String) -> String {
   match platform {
     "macos" => "macOS"
     "windows" => "Windows"

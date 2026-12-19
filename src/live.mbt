@@ -52,14 +52,14 @@ pub fn live_screen_size() -> (Int32, Int32) {
 ///|
 /// Best-effort Esc-twice kill switch: returns true when Esc was pressed twice
 /// within one second (Windows GetAsyncKeyState edge detection).
-pub fn live_double_escape() -> Bool {
+fn live_double_escape() -> Bool {
   kb_live_double_escape_ffi() != 0
 }
 
 ///|
 /// Map a canonical key name from keys.mbt to (Windows virtual-key code,
 /// extended-key flag). Unknown keys return (0, false).
-pub fn windows_vk(key : String) -> (Int32, Bool) {
+fn windows_vk(key : String) -> (Int32, Bool) {
   let k = key.to_lower()
   let cs = k.to_array()
   if cs.length() == 1 {

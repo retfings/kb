@@ -1,4 +1,4 @@
-#include <moonbit.h>
+#include "../../../native_common.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,14 +13,6 @@
 
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "user32.lib")
-
-static moonbit_bytes_t kb_agent_bytes(const char *data, size_t len) {
-  moonbit_bytes_t out = moonbit_make_bytes_raw((int32_t)len);
-  if (len > 0 && data != NULL) {
-    memcpy(out, data, len);
-  }
-  return out;
-}
 
 static void kb_append_str(char *buf, size_t cap, size_t *len, const char *s) {
   if (s == NULL) return;
@@ -162,7 +154,7 @@ MOONBIT_FFI_EXPORT moonbit_bytes_t kb_agent_screen_info(void) {
   kb_append_wide(out, sizeof(out), &len, proc_name);
   snprintf(num, sizeof(num), "\nmonitor_index=%d\nmonitor_count=%d\nmonitor_width=%d\nmonitor_height=%d\nmonitor_primary=%d\ncursor_monitor=%d\ncursor_x=%ld\ncursor_y=%ld\n", idx, count, mw, mh, primary, cidx, (long)pt.x, (long)pt.y);
   kb_append_str(out, sizeof(out), &len, num);
-  return kb_agent_bytes(out, len);
+  return kb_bytes_from_utf8(out, len);
 }
 
 static char g_log_path_a[1024] = "";
@@ -194,7 +186,7 @@ static void kb_agent_log_init(void) {
 
 MOONBIT_FFI_EXPORT moonbit_bytes_t kb_agent_log_path(void) {
   kb_agent_log_init();
-  return kb_agent_bytes(g_log_path_a, strlen(g_log_path_a));
+  return kb_bytes_from_utf8(g_log_path_a, strlen(g_log_path_a));
 }
 
 MOONBIT_FFI_EXPORT void kb_agent_log(int32_t is_out, moonbit_bytes_t line_b) {

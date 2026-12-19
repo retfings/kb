@@ -91,10 +91,10 @@ pub fn HeldState::describe(self : HeldState) -> String {
 }
 
 ///|
-pub let scroll_px_per_line : Int32 = 40
+let scroll_px_per_line : Int32 = 40
 
 ///|
-pub let type_chunk : Int32 = 20
+let type_chunk : Int32 = 20
 
 ///|
 fn round_div(a : Int32, b : Int32) -> Int32 {

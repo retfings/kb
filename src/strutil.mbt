@@ -1,6 +1,6 @@
 ///|
 /// Small string helpers shared by the parser, instant commands and safety rules.
-pub fn is_ws(c : Char) -> Bool {
+fn is_ws(c : Char) -> Bool {
   c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\u{00a0}'
 }
 
@@ -33,7 +33,7 @@ fn chars_range_string(cs : Array[Char], start : Int32, end : Int32) -> String {
 
 ///|
 /// Split on whitespace and commas (for coordinate command tokens).
-pub fn split_tokens(s : String) -> Array[String] {
+fn split_tokens(s : String) -> Array[String] {
   let cs = s.to_array()
   let out : Array[String] = []
   let mut i = 0
@@ -54,7 +54,7 @@ pub fn split_tokens(s : String) -> Array[String] {
 
 ///|
 /// Split on whitespace only.
-pub fn split_words(s : String) -> Array[String] {
+fn split_words(s : String) -> Array[String] {
   let cs = s.to_array()
   let out : Array[String] = []
   let mut i = 0
@@ -75,7 +75,7 @@ pub fn split_words(s : String) -> Array[String] {
 
 ///|
 /// Matches `-?\d+(\.\d+)?`.
-pub fn is_num_token(s : String) -> Bool {
+fn is_num_token(s : String) -> Bool {
   let cs = s.to_array()
   if cs.length() == 0 {
     return false
@@ -107,7 +107,7 @@ pub fn is_num_token(s : String) -> Bool {
 
 ///|
 /// Parse a number token and round to an Int, or None when invalid/out of int32 range.
-pub fn parse_num_token(s : String) -> Int32? {
+fn parse_num_token(s : String) -> Int32? {
   if !is_num_token(s) {
     return None
   }
@@ -151,7 +151,7 @@ pub fn parse_num_token(s : String) -> Int32? {
 }
 
 ///|
-pub fn starts_like_num(s : String) -> Bool {
+fn starts_like_num(s : String) -> Bool {
   let cs = s.to_array()
   if cs.length() == 0 {
     return false
@@ -165,7 +165,7 @@ pub fn starts_like_num(s : String) -> Bool {
 
 ///|
 /// True when `text` opens a quote (`"` or `'`) that never closes (a cut-off line).
-pub fn unterminated_quote(text : String) -> Bool {
+fn unterminated_quote(text : String) -> Bool {
   let s = trim_str(text)
   let cs = s.to_array()
   if cs.length() == 0 || (cs[0] != '"' && cs[0] != '\'') {
@@ -188,7 +188,7 @@ pub fn unterminated_quote(text : String) -> Bool {
 
 ///|
 /// Unquote a string the way freefall's `_unquote` does.
-pub fn unquote_text(text : String) -> String {
+fn unquote_text(text : String) -> String {
   let s = trim_str(text)
   let before = s.to_array()
   if before.length() >= 2 &&
@@ -253,7 +253,7 @@ pub fn quote_text(text : String) -> String {
 }
 
 ///|
-pub fn is_printable_str(s : String) -> Bool {
+fn is_printable_str(s : String) -> Bool {
   for c in s.to_array() {
     let n = c.to_int()
     if n < 32 || n == 127 {
@@ -264,7 +264,7 @@ pub fn is_printable_str(s : String) -> Bool {
 }
 
 ///|
-pub fn collapse_ws(s : String) -> String {
+fn collapse_ws(s : String) -> String {
   let words = split_words(s)
   let sb = StringBuilder()
   let mut first = true
@@ -279,7 +279,7 @@ pub fn collapse_ws(s : String) -> String {
 }
 
 ///|
-pub fn strip_trailing_chars(s : String, chars : String) -> String {
+fn strip_trailing_chars(s : String, chars : String) -> String {
   let cs = s.to_array()
   let set = chars.to_array()
   let mut b = cs.length()
@@ -290,7 +290,7 @@ pub fn strip_trailing_chars(s : String, chars : String) -> String {
 }
 
 ///|
-pub fn strip_prefix_ci(s : String, prefix : String) -> String? {
+fn strip_prefix_ci(s : String, prefix : String) -> String? {
   if s.length() >= prefix.length() &&
     s.substring(start=0, end=prefix.length()).to_lower() == prefix.to_lower() {
     Some(s.substring(start=prefix.length()))
@@ -300,19 +300,8 @@ pub fn strip_prefix_ci(s : String, prefix : String) -> String? {
 }
 
 ///|
-pub fn strip_suffix_ci(s : String, suffix : String) -> String? {
-  if s.length() >= suffix.length() &&
-    s.substring(start=s.length() - suffix.length()).to_lower() ==
-    suffix.to_lower() {
-    Some(s.substring(start=0, end=s.length() - suffix.length()))
-  } else {
-    None
-  }
-}
-
-///|
 /// Pad `s` on the left with spaces to `width` (at least one space between columns).
-pub fn pad_left(s : String, width : Int32) -> String {
+fn pad_left(s : String, width : Int32) -> String {
   let len = s.length()
   let sb = StringBuilder()
   if len < width {
@@ -325,7 +314,7 @@ pub fn pad_left(s : String, width : Int32) -> String {
 }
 
 ///|
-pub fn pad_right(s : String, width : Int32) -> String {
+fn pad_right(s : String, width : Int32) -> String {
   let len = s.length()
   let sb = StringBuilder()
   sb.write_string(s)
@@ -338,7 +327,7 @@ pub fn pad_right(s : String, width : Int32) -> String {
 }
 
 ///|
-pub fn round0(x : Double) -> String {
+fn round0(x : Double) -> String {
   let r = if x >= 0.0 { (x + 0.5).floor() } else { -(-x + 0.5).floor() }
   let v = r.to_int()
   v.to_string()
@@ -351,28 +340,10 @@ pub fn fmt1(x : Double) -> String {
 }
 
 ///|
-pub fn fmt2(x : Double) -> String {
+fn fmt2(x : Double) -> String {
   let hundredths = (x * 100.0 + 0.5).floor().to_int()
   let frac = hundredths % 100
   let s = frac.to_string()
   let frac_s = if frac < 10 { "0" + s } else { s }
   "\{hundredths / 100}.\{frac_s}"
-}
-
-///|
-pub fn str_contains_one_of(s : String, items : Array[String]) -> Bool {
-  for item in items {
-    if s.contains(item) {
-      return true
-    }
-  }
-  false
-}
-
-///|
-pub fn remove_prefix_ci(s : String, prefix : String) -> String {
-  match strip_prefix_ci(s, prefix) {
-    Some(rest) => rest
-    None => s
-  }
 }
