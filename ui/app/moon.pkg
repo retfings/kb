@@ -10,6 +10,7 @@ import {
   "justjavac/ffi",
   "justjavac/global_hotkey",
   "moonbit-community/proton_auto_launch" @auto_launch,
+  "justjavac/clipboard",
 }
 
 supported_targets = "native"

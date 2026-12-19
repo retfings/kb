@@ -168,7 +168,7 @@ async fn cmd_doctor(args : Array[String]) -> Unit {
   let mut problems = false
   match @kb.validate_provider_spec(cfg.provider) {
     Ok((vendor, _)) =>
-      if vendor == "deepseek" && cfg.api_key is None {
+      if vendor != "fake" && !@kb.provider_key_present(cfg.provider) {
         problems = true
       }
     Err(_) => problems = true

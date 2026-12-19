@@ -1,6 +1,6 @@
 ///|
-/// Provider layer: DeepSeek (streaming Chat Completions over HTTPS) and the
-/// offline fake provider. Every other vendor is rejected in config.mbt.
+/// Provider layer: generic Chat Completions vendors, realtime WebSocket
+/// vendors, and the offline fake provider (catalog in providers_registry.mbt).
 pub struct ProviderTiming {
   mut request_start : Double
   mut headers_at : Double?
@@ -37,7 +37,24 @@ pub struct ProviderErrorInfo {
 }
 
 ///|
-pub struct DeepSeekProvider {
+/// Chat Completions compatible chat/vision provider (DeepSeek, Qwen/DashScope,
+/// Doubao/Ark, Zhipu/GLM, Moonshot/Kimi, OpenAI, Gemini OpenAI-compatible,
+/// generic openai-compatible).
+pub struct ChatProvider {
+  vendor : String
+  model : String
+  api_key : String?
+  base_url : String
+  name : String
+  coordinate_space : String
+}
+
+///|
+/// Realtime WebSocket provider (Gemini Live, OpenAI Realtime, Qwen Omni
+/// Realtime), used as a streaming planner backend for text+screen input.
+pub struct RealtimeProvider {
+  protocol : RealtimeProtocol
+  vendor : String
   model : String
   api_key : String?
   base_url : String
@@ -59,7 +76,8 @@ pub struct FakeProvider {
 
 ///|
 pub(all) enum Provider {
-  DeepSeek(DeepSeekProvider)
+  Chat(ChatProvider)
+  Realtime(RealtimeProvider)
   Fake(FakeProvider)
 }
 
@@ -162,43 +180,68 @@ pub async fn make_provider(cfg : Config) -> Result[Provider, String] {
   match validate_provider_spec(cfg.provider) {
     Err(e) => Err(e)
     Ok((vendor, model)) =>
-      if vendor == "deepseek" {
-        Ok(
-          DeepSeek({
-            model,
-            api_key: cfg.api_key,
-            base_url: cfg.base_url,
-            name: "\{provider_display(vendor, model)}",
-            coordinate_space: norm1000_space,
-          }),
-        )
-      } else {
-        let script_raw = match cfg.fake_script_path {
-          Some(path) =>
-            try {
-              let data = @fs.read_file(path)
-              Some(data.text())
-            } catch {
-              _ => return Err("cannot read fake script file '\{path}'")
+      match provider_preset(vendor) {
+        Err(e) => Err(e)
+        Ok(preset) =>
+          match preset.kind {
+            Chat =>
+              Ok(
+                Provider::Chat({
+                  vendor,
+                  model,
+                  api_key: resolve_provider_key(cfg, preset),
+                  base_url: resolve_provider_base_url(cfg, preset),
+                  name: provider_display(vendor, model),
+                  coordinate_space: preset.coordinate_space,
+                }),
+              )
+            Realtime =>
+              match preset.protocol {
+                Some(protocol) =>
+                  Ok(
+                    Provider::Realtime({
+                      protocol,
+                      vendor,
+                      model,
+                      api_key: resolve_provider_key(cfg, preset),
+                      base_url: resolve_provider_base_url(cfg, preset),
+                      name: provider_display(vendor, model),
+                      coordinate_space: preset.coordinate_space,
+                    }),
+                  )
+                None =>
+                  Err(
+                    "provider '\{vendor}' is missing a realtime protocol in the registry",
+                  )
+              }
+            Fake => {
+              let script_raw = match cfg.fake_script_path {
+                Some(path) =>
+                  try {
+                    let data = @fs.read_file(path)
+                    Some(data.text())
+                  } catch {
+                    _ => return Err("cannot read fake script file '\{path}'")
+                  }
+                None => None
+              }
+              Ok(
+                Provider::Fake(
+                  make_fake_provider(
+                    model,
+                    script_raw,
+                    cfg.fake_chunk,
+                    cfg.fake_delay_ms,
+                    cfg.fake_ttft_ms,
+                  ),
+                ),
+              )
             }
-          None => None
-        }
-        Ok(
-          Fake(
-            make_fake_provider(
-              model,
-              script_raw,
-              cfg.fake_chunk,
-              cfg.fake_delay_ms,
-              cfg.fake_ttft_ms,
-            ),
-          ),
-        )
+          }
       }
   }
 }
 
-///|
 ///|
 pub fn provider_error_message(e : ProviderErrorInfo) -> String {
   e.message
@@ -207,7 +250,8 @@ pub fn provider_error_message(e : ProviderErrorInfo) -> String {
 ///|
 pub fn provider_name(p : Provider) -> String {
   match p {
-    DeepSeek(d) => d.name
+    Chat(c) => c.name
+    Realtime(r) => r.name
     Fake(f) => f.name
   }
 }
@@ -215,7 +259,8 @@ pub fn provider_name(p : Provider) -> String {
 ///|
 pub fn provider_space(p : Provider) -> String {
   match p {
-    DeepSeek(d) => d.coordinate_space
+    Chat(c) => c.coordinate_space
+    Realtime(r) => r.coordinate_space
     Fake(f) => f.coordinate_space
   }
 }
@@ -363,8 +408,8 @@ fn parse_retry_after(v : String?) -> Double? {
 }
 
 ///|
-fn deepseek_payload(
-  model : String,
+fn chat_payload(
+  p : ChatProvider,
   messages : Array[Message],
   frame : Frame?,
   max_tokens : Int32,
@@ -407,20 +452,46 @@ fn deepseek_payload(
       Json::object({ "role": Json::string(m.role), "content": content_json }),
     )
   }
-  Json::object({
-    "model": Json::string(model),
+  let map : Map[String, Json] = {
+    "model": Json::string(p.model),
     "messages": Json::array(out),
     "stream": Json::boolean(true),
     "max_tokens": Json::number(max_tokens.to_double()),
     "temperature": Json::number(0.2),
     "stream_options": Json::object({ "include_usage": Json::boolean(true) }),
-    "thinking": Json::object({ "type": Json::string("disabled") }),
-  })
+  }
+  if p.vendor == "deepseek" {
+    map["thinking"] = Json::object({ "type": Json::string("disabled") })
+  }
+  Json::object(map)
 }
 
 ///|
-async fn deepseek_stream(
-  p : DeepSeekProvider,
+/// Backwards-compatible DeepSeek payload helper (used by tests/tools).
+fn deepseek_payload(
+  model : String,
+  messages : Array[Message],
+  frame : Frame?,
+  max_tokens : Int32,
+) -> Json {
+  chat_payload(
+    {
+      vendor: "deepseek",
+      model,
+      api_key: None,
+      base_url: default_deepseek_base_url,
+      name: "deepseek:\{model}",
+      coordinate_space: norm1000_space,
+    },
+    messages,
+    frame,
+    max_tokens,
+  )
+}
+
+///|
+async fn chat_stream(
+  p : ChatProvider,
   messages : Array[Message],
   frame : Frame?,
   max_tokens : Int32,
@@ -432,7 +503,7 @@ async fn deepseek_stream(
     Some(k) =>
       if k.is_empty() {
         return Err({
-          message: "no DeepSeek API key (set DEEPSEEK_API_KEY)",
+          message: "no API key for \{p.name} (set the provider key env var)",
           status: None,
           retry_after: None,
         })
@@ -441,21 +512,21 @@ async fn deepseek_stream(
       }
     None =>
       return Err({
-        message: "no DeepSeek API key (set DEEPSEEK_API_KEY)",
+        message: "no API key for \{p.name} (set the provider key env var)",
         status: None,
         retry_after: None,
       })
   }
   if trim_str(p.base_url).is_empty() {
     return Err({
-      message: "no base URL for deepseek",
+      message: "no base URL for \{p.name}",
       status: None,
       retry_after: None,
     })
   }
   let (origin, path_prefix) = split_base_url(p.base_url)
   let path = path_prefix + "/chat/completions"
-  let payload = deepseek_payload(p.model, messages, frame, max_tokens).stringify()
+  let payload = chat_payload(p, messages, frame, max_tokens).stringify()
   let headers : Map[@http.CaseInsensitiveString, String] = {
     "content-type": "application/json",
     "authorization": "Bearer " + key,
@@ -464,7 +535,7 @@ async fn deepseek_stream(
   let client = @http.Client(origin) catch {
     e =>
       return Err({
-        message: "connection to DeepSeek failed: " +
+        message: "connection to \{p.name} failed: " +
         redact_text(e.to_string(), Some(key)),
         status: None,
         retry_after: None,
@@ -478,7 +549,7 @@ async fn deepseek_stream(
   } catch {
     e =>
       return Err({
-        message: "DeepSeek request failed: " +
+        message: "\{p.name} request failed: " +
         redact_text(e.to_string(), Some(key)),
         status: None,
         retry_after: None,
@@ -491,7 +562,7 @@ async fn deepseek_stream(
       Some(v) => parse_retry_after(Some(v))
       None => None
     }
-    let msg = "HTTP \{response.code} from api.deepseek.com: " +
+    let msg = "HTTP \{response.code} from \{p.name}: " +
       error_text_from_body(body, Some(key))
     return Err({
       message: msg,
@@ -504,7 +575,7 @@ async fn deepseek_stream(
     let line = client.read_until("\n") catch {
       e =>
         return Err({
-          message: "DeepSeek stream failed: " +
+          message: "\{p.name} stream failed: " +
           redact_text(e.to_string(), Some(key)),
           status: None,
           retry_after: None,
@@ -607,7 +678,7 @@ async fn deepseek_stream(
       None => "no content type"
     }
     return Err({
-      message: "api.deepseek.com sent no stream events (reply type \{kind})",
+      message: "\{p.name} sent no stream events (reply type \{kind})",
       status: None,
       retry_after: None,
     })
@@ -675,36 +746,87 @@ pub async fn provider_stream(
   on_chunk : async (String) -> Unit,
 ) -> Result[Unit, ProviderErrorInfo] {
   match p {
-    DeepSeek(d) =>
-      deepseek_stream(d, messages, frame, max_tokens, timing, on_chunk)
+    Chat(c) => chat_stream(c, messages, frame, max_tokens, timing, on_chunk)
+    Realtime(r) =>
+      realtime_stream(r, messages, frame, max_tokens, timing, on_chunk)
     Fake(f) => fake_stream(f, frame, timing, on_chunk)
   }
 }
 
 ///|
-/// Tiny non-streaming request for `kb doctor --ping`.
-pub async fn deepseek_ping(
+/// Tiny non-streaming/one-turn request for `kb doctor --ping` and model tests.
+pub async fn provider_ping(
   cfg : Config,
   spec : String,
 ) -> Result[String, ProviderErrorInfo] {
-  match validate_provider_spec(spec) {
-    Err(e) => return Err({ message: e, status: None, retry_after: None, })
-    Ok((vendor, model)) => {
-      if vendor == "fake" {
-        return Ok("fake provider needs no network")
+  let (vendor, model) = match validate_provider_spec(spec) {
+    Ok(v) => v
+    Err(e) => return Err({ message: e, status: None, retry_after: None })
+  }
+  let preset = match provider_preset(vendor) {
+    Ok(p) => p
+    Err(e) => return Err({ message: e, status: None, retry_after: None })
+  }
+  match preset.kind {
+    Fake => Ok("fake provider needs no network")
+    Realtime => {
+      let protocol = match preset.protocol {
+        Some(p) => p
+        None => return Err({ message: "missing realtime protocol", status: None, retry_after: None })
       }
-      let key = match cfg.api_key {
-        Some(k) if !k.is_empty() => k
+      let display = provider_display(vendor, model)
+      let rp : RealtimeProvider = {
+        protocol,
+        vendor,
+        model,
+        api_key: resolve_provider_key(cfg, preset),
+        base_url: resolve_provider_base_url(cfg, preset),
+        name: display,
+        coordinate_space: preset.coordinate_space,
+      }
+      let text = Ref("")
+      let on_chunk : async (String) -> Unit = chunk => {
+        text.val = text.val + chunk
+      }
+      let res = realtime_stream(
+        rp,
+        [user_message("Reply with the single word: pong")],
+        None,
+        32,
+        ProviderTiming::new(),
+        on_chunk,
+      )
+      match res {
+        Err(e) => Err(e)
+        Ok(_) =>
+          if trim_str(text.val).is_empty() {
+            Err({ message: "empty reply from " + display, status: None, retry_after: None })
+          } else {
+            Ok(trim_str(text.val))
+          }
+      }
+    }
+    Chat => {
+      let base_url = resolve_provider_base_url(cfg, preset)
+      if trim_str(base_url).is_empty() {
+        return Err({
+          message: "no base URL for " + provider_display(vendor, model) + " (set KB_BASE_URL for openai-compatible)",
+          status: None,
+          retry_after: None,
+        })
+      }
+      let key = match resolve_provider_key(cfg, preset) {
+        Some(k) if !trim_str(k).is_empty() => trim_str(k)
         _ =>
           return Err({
-            message: "no DeepSeek API key (set DEEPSEEK_API_KEY)",
+            message: "no API key for " + provider_display(vendor, model) + " (set one of: " + preset.key_envs.join(", ") + ")",
             status: None,
             retry_after: None,
           })
       }
-      let (origin, path_prefix) = split_base_url(cfg.base_url)
+      let (origin, path_prefix) = split_base_url(base_url)
       let path = path_prefix + "/chat/completions"
-      let payload = Json::object({
+      let msg_map : Map[String, Json] = {
         "model": Json::string(model),
         "messages": Json::array([
           Json::object({
@@ -714,8 +836,11 @@ pub async fn deepseek_ping(
         ]),
         "stream": Json::boolean(false),
         "max_tokens": Json::number(16.0),
-        "thinking": Json::object({ "type": Json::string("disabled") }),
-      }).stringify()
+      }
+      if vendor == "deepseek" {
+        msg_map["thinking"] = Json::object({ "type": Json::string("disabled") })
+      }
+      let payload = Json::object(msg_map).stringify()
       let headers : Map[@http.CaseInsensitiveString, String] = {
         "content-type": "application/json",
         "authorization": "Bearer " + key,
@@ -724,7 +849,7 @@ pub async fn deepseek_ping(
       let client = @http.Client(origin) catch {
         e =>
           return Err({
-            message: "connection failed: " +
+            message: "connection to " + provider_display(vendor, model) + " failed: " +
             redact_text(e.to_string(), Some(key)),
             status: None,
             retry_after: None,
@@ -738,7 +863,7 @@ pub async fn deepseek_ping(
       } catch {
         e =>
           return Err({
-            message: "request failed: " + redact_text(e.to_string(), Some(key)),
+            message: "request to " + provider_display(vendor, model) + " failed: " + redact_text(e.to_string(), Some(key)),
             status: None,
             retry_after: None,
           })
@@ -780,23 +905,31 @@ pub async fn deepseek_ping(
       match reply {
         Some(r) =>
           if trim_str(r).is_empty() {
-            return Err({
-              message: "empty reply from DeepSeek",
+            Err({
+              message: "empty reply from " + provider_display(vendor, model),
               status: Some(response.code),
               retry_after: None,
             })
           } else {
-            return Ok(trim_str(r))
+            Ok(trim_str(r))
           }
         None =>
-          return Err({
-            message: "no content in DeepSeek ping reply",
+          Err({
+            message: "no content in " + provider_display(vendor, model) + " ping reply",
             status: Some(response.code),
             retry_after: None,
           })
       }
     }
   }
+}
+
+///|
+pub async fn deepseek_ping(
+  cfg : Config,
+  spec : String,
+) -> Result[String, ProviderErrorInfo] {
+  provider_ping(cfg, spec)
 }
 
 ///|
@@ -813,6 +946,7 @@ pub fn blip_delay(err : ProviderErrorInfo) -> Double? {
     _ =>
       if err.status is None &&
         !err.message.contains("no DeepSeek API key") &&
+        !err.message.contains("no API key") &&
         !err.message.contains("no base URL") &&
         !err.message.contains("sent no stream events") {
         Some(1.0)

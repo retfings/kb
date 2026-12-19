@@ -1,6 +1,6 @@
 # Realtime voice & computer use (Skydive-style)
 
-`kb 0.3.1` adds the first realtime slice of the Skydive-style experience:
+`kb 0.4.0` adds the first realtime slice of the Skydive-style experience:
 
 - a top-center, always-on-top, click-through **Companion overlay** (state logo,
   caption, audio-level rings/bars, hotkey hint), excluded from screen capture
@@ -31,11 +31,26 @@ network port is opened. Events are polled at 20 Hz through a Windows timer-queue
 subscription.
 
 Library reuse: global hotkey uses `justjavac/global_hotkey`, auto-launch uses
-`moonbit-community/proton_auto_launch`, and the Windows UI entry uses
+`moonbit-community/proton_auto_launch`, clipboard diagnostics uses
+`justjavac/clipboard`, and the Windows UI entry uses
 `justjavac/windows_subsystem` (no console window). Tray/overlay/low-level input
 hooks/SAPI helper remain minimal custom FFI because no fitting MoonBit library
 exists or the tray library conflicts with MoUI's event loop; see the survey
 table in the root `README.md`.
+
+Provider layer (`kb 0.4.0`): planner/agent can use Chat Completions vendors
+through `src/providers_registry.mbt` + `providers.mbt` (deepseek, qwen, doubao,
+zhipu, moonshot, openai, gemini OpenAI-compatible, openai-compatible, fake) and
+realtime WebSocket vendors through `src/realtime_provider.mbt` (gemini-live,
+openai-realtime, qwen-realtime). `kb-agent` config messages switch providers
+live; the UI Model field edits `vendor:model` and Apply model sends config.
+
+Logging and diagnostics: `kb-agent` appends every input/output event as JSONL
+to `%LOCALAPPDATA%\kb\logs\agent-<pid>.jsonl` (override `KB_AGENT_LOG`), adds
+`hint` + `log_path` to error events, and retries transient model failures up to
+twice with backoff. The UI shows an Error/诊断 panel with `Copy diagnostics`;
+`scripts/auto_iterate.py` builds `runs/iteration_report.md` from agent logs and
+CLI runs for the next fix iteration.
 
 ## kb-agent protocol
 
@@ -143,10 +158,17 @@ Overlay hints show the relevant controls and the confirmation countdown.
   overlay are Windows-first stubs on macOS/Linux for now; those platforms keep
   the main window UI and legacy CLI dry-run/replay, without realtime voice.
 - Live input injection remains Windows-only (existing `native_live.c` backend).
-- `kb-voice` runs local SAPI recognition, not native DeepSeek audio/video
-  streaming: partial hypotheses are shown in the UI, but final transcripts
-  start the plan; speculative typing with reconciliation is not implemented yet.
+- `kb-voice` runs local SAPI recognition; full-duplex microphone PCM streaming
+  and model audio playback are not wired yet. The realtime WebSocket providers
+  (`gemini-live`, `openai-realtime`, `qwen-realtime`) currently implement the
+  planner text+screenshot streaming turn protocol; continuous audio/video
+  streaming needs the PCM capture/playback layer (`moon_cpal`/`moon_rodio`).
+  Partial hypotheses are shown in the UI; speculative typing with
+  reconciliation is not implemented yet.
 - TTS is exposed by the helper protocol (`speak`) but not wired into the UI
   policy yet; on-screen captions/overlay are the primary feedback.
 - Only the first custom model rate/speculative loop is in place; frame-diff
   continuous vision sampling is still the next milestone.
+- Automatic log iteration currently means structured JSONL logs + automatic
+  transient-error retries + `scripts/auto_iterate.py` report generation; a fully
+  autonomous self-modifying fix loop is intentionally not enabled.

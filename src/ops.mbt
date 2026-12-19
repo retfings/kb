@@ -170,13 +170,12 @@ pub fn doctor_lines(cfg : Config) -> Array[String] {
   let out : Array[String] = []
   out.push("kb " + version() + " doctor")
   out.push("")
-  out.push("LLM provider lock")
-  out.push(
-    "  enabled:  deepseek + offline fake only (to prevent unexpected LLM charges)",
-  )
-  out.push("  disabled: " + disabled_vendors_note)
+  out.push("LLM providers")
+  out.push("  supported: " + provider_vendor_names())
+  let mut configured_vendor = ""
   let provider_ok = match validate_provider_spec(cfg.provider) {
     Ok((vendor, model)) => {
+      configured_vendor = vendor
       out.push(
         "  configured provider: " + provider_display(vendor, model) + "  [ok]",
       )
@@ -199,23 +198,32 @@ pub fn doctor_lines(cfg : Config) -> Array[String] {
       false
     }
   }
+  let key_present = provider_key_present(cfg.provider)
   out.push("")
-  out.push("DeepSeek")
-  if cfg.api_key is Some(_) {
-    let env_name = match cfg.api_key_env {
-      Some(n) => n
-      None => "DEEPSEEK_API_KEY"
+  out.push("Provider")
+  if provider_ok {
+    match provider_preset(configured_vendor) {
+      Ok(preset) => {
+        out.push(
+          "  API key: " +
+          (if key_present {
+            "set (value hidden)"
+          } else {
+            "MISSING (set " +
+            (if preset.key_envs.is_empty() {
+              "n/a"
+            } else {
+              preset.key_envs.join(" or ")
+            }) +
+            ")"
+          }),
+        )
+        out.push("  base URL: " + resolve_provider_base_url(cfg, preset))
+        out.push("  coordinate space: " + preset.coordinate_space)
+      }
+      Err(e) => out.push("  " + e)
     }
-    out.push("  API key: set via " + env_name + " (value not shown)")
-  } else {
-    out.push(
-      "  API key: MISSING (set DEEPSEEK_API_KEY; offline fake:demo needs no key)",
-    )
   }
-  out.push("  base URL: " + cfg.base_url)
-  out.push(
-    "  coordinate space: deepseek plans on the 0-1000 grid (converted to frame pixels)",
-  )
   out.push("")
   out.push("Runtime")
   out.push("  platform: " + cfg.platform)
@@ -235,19 +243,19 @@ pub fn doctor_lines(cfg : Config) -> Array[String] {
   out.push("  max turns: " + turns)
   out.push("  max tokens: " + cfg.max_tokens.to_string())
   out.push("")
-  if !provider_ok || !decider_ok || cfg.api_key is None {
+  if !provider_ok || !decider_ok || !key_present {
     out.push("Next steps")
     if !provider_ok {
       out.push(
-        "  - set --provider deepseek:deepseek-flash (or fake:demo to run offline)",
+        "  - set --provider vendor:model, e.g. deepseek:deepseek-flash (or fake:demo offline)",
       )
     }
     if !decider_ok {
       out.push("  - set --decider local")
     }
-    if cfg.api_key is None {
+    if provider_ok && !key_present {
       out.push(
-        "  - export DEEPSEEK_API_KEY=... for real model calls, or use --provider fake:demo",
+        "  - export the provider API key listed above, or use --provider fake:demo",
       )
     }
   } else {

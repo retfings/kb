@@ -102,10 +102,10 @@ static int kb_resolve_tool(int which, wchar_t *out, size_t cap) {
     }
   }
   const wchar_t *candidates_agent[] = {
-    L"..\\_build\\native\\release\\build\\cmd\\agent\\agent.exe",
     L"..\\_build\\native\\debug\\build\\cmd\\agent\\agent.exe",
-    L"_build\\native\\release\\build\\cmd\\agent\\agent.exe",
+    L"..\\_build\\native\\release\\build\\cmd\\agent\\agent.exe",
     L"_build\\native\\debug\\build\\cmd\\agent\\agent.exe",
+    L"_build\\native\\release\\build\\cmd\\agent\\agent.exe",
     NULL,
   };
   const wchar_t *candidates_voice[] = {

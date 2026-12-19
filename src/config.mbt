@@ -1,15 +1,13 @@
 ///|
-/// Runtime configuration. All LLM vendors except DeepSeek are disabled.
-pub let allowed_vendors : Array[String] = ["deepseek", "fake"]
-
-///|
+/// Runtime configuration. LLM providers come from the registry in
+/// `providers_registry.mbt`; deciders remain offline-only.
 pub let default_provider_spec : String = "deepseek:deepseek-flash"
 
 ///|
 pub let default_deepseek_base_url : String = "https://api.deepseek.com"
 
 ///|
-pub let disabled_vendors_note : String = "openai, anthropic/claude, gemini/google, openrouter, vercel, chatgpt/codex, openai-compatible, ollama, lmstudio, vllm, realtime/live, gemini-computer-use"
+pub let disabled_vendors_note : String = "remote deciders, anthropic/claude SDK vendors not listed in the registry, local vLLM/Ollama servers (register via openai-compatible + KB_BASE_URL if needed)"
 
 ///|
 pub(all) struct Config {
@@ -156,14 +154,9 @@ pub fn load_config() -> Config {
     ["KB_DEEPSEEK_BASE_URL", "DEEPSEEK_BASE_URL", "FREEFALL_DEEPSEEK_BASE_URL"],
     default_deepseek_base_url,
   )
+  // Legacy DeepSeek fields remain populated for compatibility; generic vendors
+  // resolve keys/base URLs through providers_registry.mbt.
   cfg.api_key = env_first(["DEEPSEEK_API_KEY", "KB_DEEPSEEK_API_KEY"])
-  cfg.api_key_env = if cfg.api_key is Some(_) {
-    Some("DEEPSEEK_API_KEY")
-  } else {
-    None
-  }
-  let _ = cfg.api_key
-  // Correct: report which variable supplied the key, never the value.
   cfg.api_key_env = if @env.get_env_var("DEEPSEEK_API_KEY") is Some(k) &&
     !k.is_empty() {
     Some("DEEPSEEK_API_KEY")
@@ -233,45 +226,7 @@ pub fn split_spec(spec : String) -> (String, String) {
 }
 
 ///|
-pub fn provider_enabled(vendor : String) -> Bool {
-  allowed_vendors.contains(vendor)
-}
-
-///|
-/// Validate a provider spec. Returns (vendor, model) or a clear error.
-pub fn validate_provider_spec(
-  spec : String,
-) -> Result[(String, String), String] {
-  let (vendor, model) = split_spec(spec)
-  if vendor.is_empty() {
-    return Err(
-      "no provider set. kb only enables DeepSeek: use deepseek:deepseek-flash (or fake:demo offline).",
-    )
-  }
-  if !provider_enabled(vendor) {
-    return Err(
-      "provider '\{vendor}' is disabled in kb to prevent unexpected LLM charges. Only DeepSeek (deepseek:<model>) and the offline fake provider (fake:demo) are enabled. Disabled: \{disabled_vendors_note}.",
-    )
-  }
-  if vendor == "deepseek" {
-    let m = if trim_str(model).is_empty() {
-      "deepseek-flash"
-    } else {
-      trim_str(model)
-    }
-    Ok((vendor, m))
-  } else {
-    let m = if trim_str(model).is_empty() {
-      "scripted"
-    } else {
-      trim_str(model)
-    }
-    Ok((vendor, m))
-  }
-}
-
-///|
-/// Only the offline local decider is enabled (no other LLM API).
+/// Only the offline local decider is enabled (no remote decider API).
 pub fn validate_decider_spec(spec : String) -> Result[String, String] {
   let s = trim_str(spec).to_lower()
   if s == "local" || s == "fake" || s.is_empty() {

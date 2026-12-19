@@ -7,18 +7,42 @@
 `kb` 是用 [MoonBit](https://docs.moonbitlang.cn/) 重写的 [Freefall](../freefall) 智能体核心。
 它保留了 Freefall 最有辨识度的设计：**一行一条命令、边流式输出边执行、所有动作先过安全门、本地 JSONL 计时日志、instant 命令跳过模型**。
 
-## 最重要的约束：只允许 DeepSeek
+## 供应商抽象层（Provider Registry）
 
-为了避免意外产生其他 LLM API 的超额费用，`kb` 在代码层面只保留两个 provider：
+`kb 0.4.0` 把原先硬编码的 DeepSeek-only provider 重构成声明式注册表（`src/providers_registry.mbt`）+ 两个统一适配器（`src/providers.mbt` 的 Chat Completions 流式 SSE、`src/realtime_provider.mbt` 的 Realtime WebSocket）+ fake provider。新增厂商通常只需在注册表加一条 preset；只有出现全新协议时才需要新 adapter。
 
-| 启用 | 说明 |
-|---|---|
-| `deepseek:<model>` | 默认 `deepseek:deepseek-flash`，使用 `DEEPSEEK_API_KEY`。仅调用 DeepSeek Chat Completions（流式 SSE）。 |
-| `fake:demo` / `fake:<name>` | 完全离线的脚本 provider，不联网、不需要 key。用于演示和测试。 |
+### Chat / 视觉模型（OpenAI Chat Completions 兼容，SSE 流式）
 
-**禁用**：OpenAI、Anthropic/Claude、Gemini/Google、OpenRouter、Vercel AI Gateway、ChatGPT/Codex、Ollama、LM Studio、vLLM、OpenAI-compatible、OpenAI Realtime、Gemini Live、Gemini Computer Use，以及所有远程 decider（`openai:*`、`gemini-decision`、`structured:*`、`jev` 等）。
+| provider 写法 | API Key 环境变量（按顺序取第一个） | 默认 base URL | 默认模型 |
+|---|---|---|---|
+| `deepseek:<model>` | `DEEPSEEK_API_KEY` / `KB_DEEPSEEK_API_KEY` / `KB_API_KEY` | `https://api.deepseek.com` | `deepseek-flash`（空模型时） |
+| `qwen:<model>` | `DASHSCOPE_API_KEY` / `QWEN_API_KEY` / `KB_API_KEY` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 需显式指定（如 `qwen3.5-plus`） |
+| `doubao:<model>` | `ARK_API_KEY` / `DOUBAO_API_KEY` / `KB_API_KEY` | `https://ark.cn-beijing.volces.com/api/v3` | 需显式指定 |
+| `zhipu:<model>` | `ZHIPU_API_KEY` / `GLM_API_KEY` / `KB_API_KEY` | `https://open.bigmodel.cn/api/paas/v4` | 需显式指定（如 `glm-4.7-flash`） |
+| `moonshot:<model>` | `MOONSHOT_API_KEY` / `KIMI_API_KEY` / `KB_API_KEY` | `https://api.moonshot.cn/v1` | 需显式指定 |
+| `gemini:<model>` | `GEMINI_API_KEY` / `GOOGLE_API_KEY` / `KB_API_KEY` | `https://generativelanguage.googleapis.com/v1beta/openai` | 需显式指定 |
+| `openai:<model>` | `OPENAI_API_KEY` / `KB_API_KEY` | `https://api.openai.com/v1` | 需显式指定 |
+| `openai-compatible:<model>` | `KB_API_KEY` / `OPENAI_API_KEY` | 由 `KB_BASE_URL` / `KB_PROVIDER_BASE_URL` 指定 | 需显式指定（可接 Ollama/vLLM/自建网关等本地或兼容服务） |
+| `fake:demo` / `fake:<name>` | 不需要 | — | 离线脚本 provider，不联网、无费用 |
 
-封锁在任何网络请求或遥测写入之前生效：传入被禁用的 `--provider` 或 `--decider` 会直接以退出码 2 结束，并打印明确原因。环境变量 `KB_PROVIDER` / `FREEFALL_PROVIDER` 同样受此限制。`kb doctor` 会展示当前封锁状态。
+### Realtime WebSocket 模型（文本+截图流式规划）
+
+| provider 写法 | 协议 adapter | API Key 环境变量 | 默认端点 | 默认模型 |
+|---|---|---|---|---|
+| `gemini-live:<model>` | Gemini Live `BidiGenerateContent`（setup / clientContent / serverContent） | `GEMINI_API_KEY` / `GOOGLE_API_KEY` | `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` | `gemini-live-1` |
+| `openai-realtime:<model>` | OpenAI Realtime 事件协议（session.update / conversation.item.create / response.create / response.output_text.delta） | `OPENAI_API_KEY` / `KB_API_KEY` | `wss://api.openai.com/v1/realtime` | `gpt-realtime-2.1-mini` |
+| `qwen-realtime:<model>` | Qwen Omni Realtime WebSocket（与 OpenAI Realtime 事件协议兼容的文本模式） | `DASHSCOPE_API_KEY` / `QWEN_API_KEY` / `KB_API_KEY` | `wss://dashscope.aliyuncs.com/api-ws/v1/realtime` | `qwen3.8-omni-flash-realtime` |
+
+- Realtime adapter 使用 MoonBit 官方 `moonbitlang/async/websocket` 客户端，把 planner 的 system instructions、最新用户上下文和可选截图（Gemini `inlineData` / OpenAI-Qwen `input_image` data URL）作为一轮输入，流式接收文本 delta 并交给现有 `LineParser` 逐行执行命令；支持超时与错误提示。
+- 可用 `KB_REALTIME_URL=wss://...`（或 `ws://127.0.0.1:...` 测试 mock）覆盖端点。
+- **当前边界**：已实现 planner 所需的文本+截图实时流协议闭环；持续麦克风 PCM 上行、模型语音下行播放（全双工音频/视频）仍需接入音频采集/播放层（下一步计划用 `moon_cpal`/`moon_rodio` + VAD/Opus，见下）。
+
+### 配置与安全
+
+- 通过 `--provider vendor:model` 或环境变量 `KB_PROVIDER` 选择；UI 实时面板的 `Model` 输入框可直接填 `vendor:model` 并点击 `Apply model`。
+- UI 未显式指定时自动选择已配置 API Key 的 provider（优先 `KB_PROVIDER`，其次 deepseek / qwen / realtime / openai 等），没有任何 key 时回退 `fake:demo`。
+- 所有远程 **decider** 仍禁用，仅保留离线 `local` 启发式安全门；provider 输出仍经过安全门/风险确认，错误信息会脱敏 API Key。
+- 注意费用：切换 provider 会使用对应厂商的 API Key 与额度；`kb doctor` 会显示支持的 provider、当前配置、对应 key 环境变量与 base URL（不显示 key 值）。
 
 ## 当前实现范围
 
@@ -37,11 +61,13 @@
 - **Dry-run 执行器**：把命令翻译成 OS 事件（`mouse_move`、`mouse_down/up`、`scroll`、`key_down/up`、`unicode`、`sleep`）打印出来，**不注入任何输入**。结束时自动释放仍按住的键/鼠标。
 - **多轮循环**：反馈、已确认命令、任务/笔记、held 状态进入下一轮上下文；`done` 结束、仅 `say` 结束为 `asked`、超过 `max-turns` 为 `max_turns`、超时为 `timeout`；可重试的 429/5xx/网络 blip 自动重试一次。
 - **本地计时日志与回放**：每轮/每条命令记录 observation / transport / inference / line / dispatch 等时钟到 `runs/<session>.jsonl`，`kb replay` 打印事件与计时表。
-- **`kb doctor`**：检查 provider 封锁、DeepSeek key 是否设置（只显示变量名，不显示值）、base URL、平台、运行目录；`--ping` 发送一个极小的 DeepSeek 请求验证 key 与网络。
+- **`kb doctor`**：显示 provider 注册表、当前配置及其 key 环境变量是否设置（不显示值）、base URL、坐标空间、平台、运行目录；`--ping` 向当前 provider 发送极小请求验证 key 与网络（fake 不联网）。
 - **可选截图输入**：`--image FILE` 读取 JPEG/PNG 真实宽高并作为每轮图片附给 DeepSeek（也可用 `KB_IMAGE`）。未提供时使用 `--viewport WxH` 虚拟屏幕（默认 1280×720）。
 - **真实屏幕捕获（社区库）**：`--capture` 每轮调用 `justjavac/screenshots`（Windows GDI BitBlt / macOS CoreGraphics / Linux X11）抓取整个虚拟桌面到临时 PNG，再用 `mizchi/image` 纯 MoonBit 解码 PNG、按 `--max-edge`（默认 1280）双线性缩放、按 `--jpeg-quality`（默认 70）编码 JPEG，删除临时文件后作为 data URL 发给规划模型。`--live` 会自动开启捕获。
 - **真实鼠标键盘注入（自实现 C FFI，Windows）**：`--live` 经交互确认（输入 `yes`，或 `--yes-live` 跳过）后，通过 `src/native_live.c` 调用 Win32 `SetCursorPos` / `SendInput` 执行移动、点击（左/右/中）、双击、拖拽、滚轮、组合键、Unicode 文本等；每条命令仍逐条经过安全门与风险确认，结束时释放仍按住的键和鼠标。`GetAsyncKeyState` 轮询实现 Esc 两次终止（每个事件前及等待期间每 50ms 检查）。
-- **实时语音与 Skydive 风格 Computer Use（0.3.1，Windows 优先）**：`kb-agent` 常驻会话进程（NDJSON stdio）、本地 `kb-voice`（Windows SAPI 中文离线识别，partial + final + 音量）、置顶点击穿透且不进入截图的 Companion Overlay、实时状态 Logo 流转、语音/打字同一会话、任务中改口（steering）、barge-in 打断、真实键鼠接管暂停、5 秒确认倒计时、`Ctrl+Shift+Space` 麦克风热键、`Esc×2`/托盘 Stop。详见 [`docs/REALTIME.md`](docs/REALTIME.md)。
+- **实时语音与 Skydive 风格 Computer Use（0.4.0，Windows 优先）**：`kb-agent` 常驻会话进程（NDJSON stdio）、本地 `kb-voice`（Windows SAPI 中文离线识别，partial + final + 音量）、置顶点击穿透且不进入截图的 Companion Overlay、实时状态 Logo 流转、语音/打字同一会话、任务中改口（steering）、barge-in 打断、真实键鼠接管暂停、5 秒确认倒计时、`Ctrl+Shift+Space` 麦克风热键、`Esc×2`/托盘 Stop。详见 [`docs/REALTIME.md`](docs/REALTIME.md)。
+- **多供应商 + 实时流模型**：`providers_registry.mbt` 声明式注册 DeepSeek / Qwen / 豆包 / 智谱 / Moonshot / OpenAI / Gemini / openai-compatible（Chat SSE）与 `gemini-live` / `openai-realtime` / `qwen-realtime`（WebSocket 实时流协议），支持截图输入与流式文本/命令输出；`kb-agent` 内置模型切换、自动重试与真实屏幕/前台窗口查询（“我在哪个屏幕/窗口”本地秒回）。
+- **日志自动迭代与错误诊断**：`kb-agent` 把输入/输出事件写入 `%LOCALAPPDATA%\kb\logs\agent-<pid>.jsonl`；结构化错误带可执行 hint；UI 显示 Error/诊断面板，支持 `Copy diagnostics`（`justjavac/clipboard`）、`Dismiss`；`scripts/auto_iterate.py` 汇总 agent 日志与 CLI runs 生成 `runs/iteration_report.md` 用于下一轮迭代；瞬时模型错误自动退避重试最多 2 次并把反馈带入下一轮。
 
 **尚未移植 / 本构建明确不提供**（与 Freefall / Skydive 的差距）：
 
@@ -64,7 +90,7 @@
 
 ### Skydive 功能差距矩阵（2026-12 对照）
 
-| 能力 | Skydive | kb 0.3.1 现状 | 差距 / 下一步 |
+| 能力 | Skydive | kb 0.4.0 现状 | 差距 / 下一步 |
 |---|---|---|---|
 | 唤起与悬浮界面 | 顶部居中 orb/panel，可拖拽、紧凑模式，`Ctrl+Space` 风格热键 | 顶部居中 Companion Overlay（置顶、点击穿透、不进截图）+ `Ctrl+Shift+Space` 全局热键（`justjavac/global_hotkey`）+ 主窗口 + 托盘 | 尚无拖拽、紧凑/折叠、多位置记忆；Overlay 控件不可点击（Stop 走热键/主窗口/托盘） |
 | 语音 + 打字混合 | 同一会话内随时切换，说话/打字都能追加指令 | 已支持：实时输入框 + 本地 SAPI 语音识别 + 任务中 steering；语音/打字共享 `kb-agent` | 语音目前仅 Windows + zh-CN 识别器；缺设备/语言/识别器选择器 |
@@ -99,11 +125,46 @@
 | 辅助功能树 | `Milky2018/moon_accesskit@0.4.4`（AccessKit 数据模型 + consumer，**不含 UIA/AX/AT-SPI 平台采集 provider**） | 没有可直接读取其他应用控件树的 MoonBit 库；未来需要平台 FFI（UIA / macOS AX / AT-SPI）或继续纯截图规划 |
 | Overlay / 点击穿透 / 全局输入钩子 | 未找到合适 MoonBit 库（MoUI/window 支持普通窗口；proton/tray 也不是桌面级标注 Overlay） | **自研最小 FFI**：`native_overlay.c`（置顶/点击穿透/排除截图）、`native_tray.c`（低级键鼠接管钩子）；POSIX 后续按平台原生 API 实现 |
 
-### 本轮实际迁移的库
+### 本轮实际迁移/采用的库
 
-- `ui/moon.mod` 新增：`justjavac/global_hotkey@0.1.6`、`moonbit-community/proton_auto_launch@0.12.0`、`justjavac/windows_subsystem@0.1.6`
+- `ui/moon.mod` 新增：`justjavac/global_hotkey@0.1.6`、`moonbit-community/proton_auto_launch@0.12.0`、`justjavac/windows_subsystem@0.1.6`、`justjavac/clipboard@0.1.7`（Copy diagnostics）
+- Root `src/moon.pkg` 新增官方 `moonbitlang/async/websocket` 与 `moonbitlang/core/encoding/utf8`，实现 Gemini Live / OpenAI Realtime / Qwen Realtime 三个 WebSocket adapter（`src/realtime_provider.mbt`）
 - `ui/app/native_tray.c` 删除自写的 `RegisterHotKey` 热键注册与 HKCU Run 注册表读写代码（改由库负责；托盘、钩子、Overlay 等无替代部分继续保留自定义 FFI）
-- 实机验证：热键触发进入 Listening；勾选/取消自启分别写入/删除 `HKCU\...\Run` 的 `kb` 值（带引号 exe 路径）；`kb-ui.exe` PE subsystem 为 GUI(2)，启动无控制台窗口；`moon test` 29/29、UI 测试 3/3 通过
+- 实机验证：热键触发进入 Listening；勾选/取消自启分别写入/删除 `HKCU\...\Run` 的 `kb` 值（带引号 exe 路径）；`kb-ui.exe` PE subsystem 为 GUI(2)，启动无控制台窗口；`moon test` 29/29、UI 测试 3/3 通过；`scripts/realtime_smoke.py` 三个实时协议 + 图片输入全部通过本地 mock 验证
+
+### 实时流模型调研（国内外免费/商用，2026-12）
+
+| 模型 / 产品 | 厂商 | 计费/免费情况 | 接入与能力 | 本项目决策 |
+|---|---|---|---|---|
+| Gemini Live（`gemini-live-1` / `gemini-4-live` / `gemini-live-duplex-1`） | Google | 有免费额度层；付费音频约 $3 / $12 每百万 token（约 $0.005 / $0.018 每分钟），图片/视频约 $1/百万 token | WebSocket `BidiGenerateContent` 或 Live Interactions（WebRTC/WS），音频+视频/屏幕+文本双向流，支持打断 | **已实现** `gemini-live` adapter（Gemini Live WebSocket 协议，文本+截图 planner 模式，后续接音频流） |
+| OpenAI Realtime（`gpt-realtime-2.1` / `-mini`、`gpt-live-1.1`） | OpenAI | API 无免费层；`2.1` $32/$64、`-mini` $10/$20 每百万音频 token；`gpt-live` 约 $0.05/分钟 | WebSocket/WebRTC 事件协议，音频+图片+文本，工具调用生态成熟 | **已实现** `openai-realtime` adapter（事件协议文本+图片 planner 模式） |
+| Qwen-Omni-Realtime（`qwen3.8-omni-flash-realtime`、`qwen3.5-omni-plus/flash-realtime`） | 阿里云百炼 | 国内账号有免费额度/活动价；plus 约 ¥80/百万音频输入、¥300/百万文本+音频输出（以控制台为准） | 国内 WebSocket/WebRTC/AOQ；中英混合、语义 VAD、Function Calling、MCP/WebSearch、图片/视频/音频输入 | **已实现** `qwen-realtime` adapter（WebSocket 事件协议文本+图片 planner 模式；国内推荐） |
+| 豆包 SeedRealtime 1.0 | 字节火山引擎 | 后付费约 ¥0.2/分钟语音、¥0.4/分钟视频（资源包约 ¥0.196/分钟，以官网为准） | 2026-11 开放 API，WebSocket JSON 事件，音频+屏幕/摄像头（最高 2 FPS 视频帧）；需要火山凭证/协议适配 | 已调研；事件协议与 Realtime 类似，预留 `openai-realtime` 适配器，后续按官方文档补专用 preset/鉴权 |
+| Moshi / Qwen-Omni 开源权重 / Step-Audio 等 | Kyutai / 阿里 / 阶跃等 | 开源自部署（模型许可各不相同） | 可本地全双工语音；需要 GPU/onnx/推理引擎集成 | 后续本地/私有化候选；当前先用云端零部署方案 + 本机 SAPI |
+| 本机 Whisper / Silero VAD / Windows SAPI | 开源 / Microsoft | 免费离线 | Whisper 精度高但需模型/非流式；Silero VAD 流式状态机需 ORT+模型；SAPI 零模型、离线、流式 partial+final | Windows 默认 **SAPI**；跨平台/高精度路线为 `moon_cpal` + `moon-silero-vad` + `mizchi/whisper` |
+
+### 架构设计与稳定性/错误反馈
+
+- **分层**：
+  - 领域层：`commands / gate / risk / instant / events / capture / live`（纯 MoonBit，命令解析、安全、执行规划）
+  - Provider 层：`providers_registry.mbt`（preset/校验/key/base URL 解析）→ `providers.mbt`（Chat SSE / Fake）或 `realtime_provider.mbt`（Realtime WebSocket）→ 统一 `Provider` API
+  - 会话层：`cmd/agent/main.mbt`（会话状态机、本地快捷路径、流式 planner、确认、重试、日志）
+  - 设备/UI 层：`ui/app/app.mbt`（非阻塞轮询、错误/诊断面板、模型切换）+ `native_*.c`（子进程桥、Overlay、托盘/钩子）+ `tools/voice`（本地 SAPI）
+- **减少异常/静默失败**：
+  - 外部调用全部返回 `Result`/事件化错误；provider 错误在发送前脱敏 API key；流式任务带取消与超时；确认/取消/停止会拒绝待确认动作并释放 held 输入
+  - `kb-agent` 对瞬时模型错误（429/5xx/超时/连接/流断开）自动退避重试最多 2 次，并把 `retry` 事件与失败反馈带入下一轮
+  - 进程/管道健康：UI 轮询检测 `kb-agent`/`kb-voice` 退出并重建/提示；JSON 解析失败不会崩进程
+- **出 bug 反馈给用户端**：
+  - agent 的 `error` 事件带 `message` + 可执行 `hint` + `log_path`；UI 显示醒目 `Error / 诊断` 面板，提供 `Copy diagnostics`（含版本、provider、状态、错误、最近日志）与 `Dismiss`
+  - 每次启动/会话的输入输出事件自动写入本地 JSONL 日志 `%LOCALAPPDATA%\kb\logs\agent-<pid>.jsonl`（可用 `KB_AGENT_LOG` 覆盖）
+  - `python scripts/auto_iterate.py` 读取 agent 日志 + `runs/*.jsonl`，汇总错误/拒绝/重试与建议，输出 `runs/iteration_report.md` 作为下一轮迭代输入
+- **MoonBit 最佳实践**：官方 `moonbitlang/async`（async/fs/http/websocket/stdio）、`@json` 显式编解码、`Result` 错误传播、小 C FFI 边界、`justjavac/ffi` UTF-8/C 字符串转换、库优先 + 无库再自研 FFI；文档参考 moonbitlang 官方 async/package/FFI 指南（`moonbitlang/async`、`justjavac/ffi` 文档）。
+
+### 代码瘦身（50% 目标）说明
+
+- 本轮先完成架构拆分与抽象：Provider 注册表/适配器拆分、Realtime 协议独立成文件、agent 日志/重试/诊断与 UI 模型切换/错误面板；清理了旧 DeepSeek-only 封锁逻辑、`native_tray.c` 自写热键与注册表代码、重复的 provider payload/stream 分支。
+- **诚实说明**：在“功能不变 + 新增多 provider/实时流/诊断/日志”同时，一次性把全仓库代码量砍掉 50% 不能安全完成；当前新增的 provider 注册表、实时 adapter 和诊断 UI 反而增加了实现代码。已把可安全删除的重复/死代码清掉，并保留 29+3 测试通过。
+- 下一阶段瘦身路线（目标累计 -50%）：① 把 `cmd/agent` 与 `brain.mbt` 重复的 planner/executor 合并为 root 共享引擎（预计 -600~800 行）；② UI `app.mbt` 2300+ 行拆成声明式组件/卡片 helper 并合并重复布局（预计 -40%~50% UI 代码，功能不变）；③ 合并 `native_*.c` 重复 UTF-8/进程工具到公共头文件（预计 -200 行）；④ 用统一 provider/adapter 消除剩余 vendor 特判。需要分阶段跑回归测试，避免为了行数牺牲稳定性。
 
 ### 下一步实现方式（按优先级）
 
@@ -123,8 +184,9 @@
 - **状态 Logo（参考 Skydive）**：Idle / Listening / Thinking / Working / Paused / Can't find Search / Done 七种状态图标（MoUI Canvas 矢量绘制，同时导出 `assets/states/kb-*.svg/png/ico`）；运行结束会切到 Done 或 Can't find Search，其余状态可在界面里点击 `Use` 预览并设为当前状态
 - **系统托盘小图标（Windows）**：通知区域显示 kb 图标（`Shell_NotifyIconW`），可设置“跟随状态”或“经典 Klein Bottle logo”或隐藏；左键把 kb 窗口带到前台，右键菜单 Open kb / Talk·Mute / Pause·Resume / Stop task / Exit；关闭窗口默认隐藏到托盘继续运行（托盘菜单 Exit 才真正退出）；可勾选 “Start kb when Windows starts” 通过 `moonbit-community/proton_auto_launch` 写入当前用户开机启动项（Windows HKCU Run / macOS LaunchAgent / Linux XDG autostart），登录后自动显示托盘图标；设置保存到 `%LOCALAPPDATA%\kb\ui-settings.txt`
 - 经典 Klein Bottle **logo**（`assets/kb-logo.svg` / `kb-logo.png`）+ 应用图标 `assets/kb.ico` / `assets/kb-tray.png`
-- Provider 封锁状态、`DEEPSEEK_API_KEY` 是否设置（不显示值）、平台、runs 目录、kb CLI 路径
-- 旧版任务输入框 + "Run dry-run" 仍保留：默认 Offline demo（`fake:demo`），取消勾选后调用 DeepSeek；输出区显示日志、计时表与退出码
+- Provider 注册表状态：显示当前实时 model、已配置 API Key 的 provider（只显示 set/missing，不显示值）、`Model` 输入框 + `Apply model` 切换 `vendor:model`；支持 deepseek / qwen / doubao / zhipu / moonshot / openai / gemini / openai-compatible / gemini-live / openai-realtime / qwen-realtime / fake
+- **错误与诊断**：Error/诊断面板显示 agent/voice 错误与建议，`Copy diagnostics` 复制诊断包到剪贴板，`Dismiss` 关闭；日志路径展示在 Activity log 标题（`%LOCALAPPDATA%\kb\logs\agent-<pid>.jsonl`）
+- 旧版任务输入框 + "Run dry-run" 仍保留：默认 Offline demo（`fake:demo`），取消勾选后调用当前配置 provider；输出区显示日志、计时表与退出码
 - 实时面板默认 dry-run；勾选 `Live control (real input)` 才会注入真实输入（仅 Windows），并受安全门、确认倒计时和 `Esc×2`/Stop 保护
 - 独立模块，不影响根 `kb` CLI 的构建与测试
 
@@ -298,7 +360,9 @@ src/
   native_live.c              user32 FFI stub（SetCursorPos / SendInput / GetAsyncKeyState）
   prompt.mbt                 系统提示词与每轮上下文
   providers.mbt              provider 抽象、DeepSeek SSE、fake、base64、脱敏
-  config.mbt                 配置加载、provider/decider 封锁
+  config.mbt                 配置加载、环境变量、decider 本地限定
+  providers_registry.mbt     声明式 provider 注册表（Chat/Realtime/Fake preset、key/base URL 解析、校验）
+  realtime_provider.mbt      Gemini Live / OpenAI Realtime / Qwen Realtime WebSocket 适配器
   telemetry.mbt              会话时钟、ActionTiming、JSONL、计时表
   brain.mbt                  多轮规划循环、任务/笔记/反馈、安全门与执行
   ops.mbt                    replay、doctor 文案
@@ -330,18 +394,23 @@ assets/
 moon test
 ```
 
-当前 29 个测试覆盖：命令解析/拒绝/围栏/norm1000、StreamGuard、即时命令与 URL 规则、风险词与安全门（含删除/关闭/发送组合键、多语言风险词、确认关闭后仍确认关闭快捷键、held 状态）、provider 与 decider 封锁、base64/base URL/脱敏、DeepSeek 请求体（网格、thinking disabled、图片 data URL、max_tokens）、fake 脚本多轮与 BOM、Windows VK 映射，blip 重试提示，以及 4 个异步 brain 集成测试（demo 全流程与 JSONL、危险输入拒绝后继续、`asked` 提前结束、确认判定与 `max_turns`）。
+当前 29 个测试覆盖：命令解析/拒绝/围栏/norm1000、StreamGuard、即时命令与 URL 规则、风险词与安全门（含删除/关闭/发送组合键、多语言风险词、确认关闭后仍确认关闭快捷键、held 状态）、provider 注册表与多厂商校验、decider 本地限定、base64/base URL/脱敏、DeepSeek 请求体（网格、thinking disabled、图片 data URL、max_tokens）、fake 脚本多轮与 BOM、Windows VK 映射，blip 重试提示，以及 4 个异步 brain 集成测试（demo 全流程与 JSONL、危险输入拒绝后继续、`asked` 提前结束、确认判定与 `max_turns`）。
 
-UI 另有 2 个测试（`cd ui && moon test app --target native`：C runner 真调用 kb CLI 跑通 fake:demo、Model 更新）。
+UI 另有 3 个测试（`cd ui && moon test app --target native`：C runner 真调用 kb CLI 跑通 fake:demo、Model 更新、实时事件/确认状态机）。
 
-实时层冒烟测试（不联网、dry-run）：
+实时层/多 provider 冒烟测试（不联网、dry-run；realtime 使用本地 mock WebSocket 服务器）：
 
 ```powershell
 python scripts\agent_smoke.py
+python scripts\realtime_smoke.py
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\voice\test-voice.ps1
+python scripts\auto_iterate.py
 ```
 
-`agent_smoke.py` 覆盖配置、中文快捷指令、听写输入不误确认、`press alt+f4` 确认流、fake planner 完整 demo；`test-voice.ps1` 用系统 Huihui TTS 合成“向下滚动”再喂给本地 SAPI 识别器验证中文 final 结果。
+- `agent_smoke.py` 覆盖配置、中文快捷指令、听写输入不误确认、`press alt+f4` 确认流、fake planner demo、本地屏幕/窗口问答、带噪声问候语归一化
+- `realtime_smoke.py` 启动本地 WebSocket mock，验证 `gemini-live` / `openai-realtime` / `qwen-realtime` 的握手、session 配置、截图输入与流式文本回复（需 Python `websockets` 包）
+- `test-voice.ps1` 用系统 Huihui TTS 合成“向下滚动”再喂给本地 SAPI 识别器验证中文 final 结果
+- `auto_iterate.py` 读取 `%LOCALAPPDATA%\kb\logs\agent-*.jsonl` 与 `runs/*.jsonl`，生成 `runs/iteration_report.md`
 
 真实 DeepSeek 路径已通过 `doctor --ping` 与一次流式 `run`（`say` + `done`）人工验证；测试套件本身不访问网络、不花费额度。`--capture` 已在本机 Windows 上验证真实抓屏 -> 缩放 -> JPEG（`fake:demo`，不向模型发送）；`--live --yes-live` 用仅含 `done` 的脚本验证了 live 模式与拒绝未确认的启动，没有在自动化测试中注入真实鼠标键盘以免干扰桌面。
 
@@ -350,17 +419,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\voice\test-voice.ps1
 `packaging/windows/` 提供 WiX Toolset 5 打包脚本，生成 **每用户安装** 的 x64 MSI（无需管理员权限，安装到 `%LOCALAPPDATA%\Programs\kb`）：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build-msi.ps1 -Version 0.3.1
-powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\check-msi.ps1 -Msi packaging\windows\out\kb-0.3.1-x64.msi
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build-msi.ps1 -Version 0.4.0
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\check-msi.ps1 -Msi packaging\windows\out\kb-0.4.0-x64.msi
 ```
 
-产物：`packaging/windows/out/kb-0.3.1-x64.msi`（约 10 MB）。
+产物：`packaging/windows/out/kb-0.4.0-x64.msi`（约 10 MB）。
 
 - 安装内容：`kb.exe`（CLI）、`kb-agent.exe`（实时会话进程）、`kb-ui.exe`（MoUI + Skia 面板 + Overlay + 托盘）、`kb-voice.exe`（本地 Windows SAPI 语音 helper）、`icudtl.dat`、`assets/`（经典 logo、状态 logo PNG/ICO/SVG、`kb.ico`）、`LICENSE.txt`、`README.md`、`UI-README.md`
 - 安装行为：写入 `%LOCALAPPDATA%\Programs\kb`，创建**桌面快捷方式**和**开始菜单快捷方式** **kb (Klein Bottle)**（都带 Klein Bottle 图标），并把安装目录追加到当前用户 `PATH`（新终端可直接运行 `kb`）；控制面板/应用列表显示 `kb (Klein Bottle)` 和产品图标
 - 界面安装向导：WiX `WixUI_Minimal`（欢迎、MIT 许可、进度、完成页）；重复安装新版本会触发 MajorUpgrade
 - MSI **未做代码签名**（没有签名证书）；SmartScreen 可能提示未知发布者
-- 卸载：设置 > 应用 > 已安装的应用 > `kb (Klein Bottle)`，或 `msiexec /x kb-0.3.1-x64.msi`
+- 卸载：设置 > 应用 > 已安装的应用 > `kb (Klein Bottle)`，或 `msiexec /x kb-0.4.0-x64.msi`
 - 已验证：`msiexec /i` 静默安装成功；从其他工作目录启动已安装的 `kb-ui.exe` 能自动找到同目录 `kb.exe` 并成功运行 `fake:demo`；开始菜单快捷方式与用户 `PATH` 生效；`msiexec /x` 卸载后文件、快捷方式、PATH 均清理干净
 
 ## 许可与致谢

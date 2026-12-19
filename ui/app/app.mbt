@@ -224,7 +224,11 @@ struct Rt {
   mut rt_input : String
   mut voice_error : String
   mut agent_error : String
+  mut error_hint : String
   mut takeover_note : String
+  mut provider_input : String
+  mut log_path : String
+  mut agent_version : String
 }
 
 ///|
@@ -263,6 +267,10 @@ pub(all) enum Msg {
   PauseResume
   ToggleLive(Bool)
   ConfirmApprove(Bool)
+  SetProviderInput(String)
+  ApplyProvider
+  CopyDiagnostics
+  DismissError
   Noop
 }
 
@@ -386,17 +394,60 @@ fn configured_provider() -> String {
 ///|
 fn provider_allowed(provider : String) -> Bool {
   let low = provider.to_lower()
-  low.has_prefix("deepseek:") ||
-  low == "deepseek" ||
-  low.has_prefix("fake:") ||
-  low == "fake"
+  let vendor = match low.find(":") {
+    Some(i) => low.substring(start=0, end=i)
+    None => low
+  }
+  [
+    "deepseek", "openai", "qwen", "doubao", "zhipu", "moonshot", "gemini", "openai-compatible",
+    "gemini-live", "openai-realtime", "qwen-realtime", "fake",
+  ].contains(vendor)
+}
+
+///|
+fn env_nonempty(name : String) -> Bool {
+  match @env.get_env_var(name) {
+    Some(v) => !v.is_empty()
+    None => false
+  }
+}
+
+///|
+fn provider_has_key(provider : String) -> Bool {
+  let low = provider.to_lower()
+  let vendor = match low.find(":") {
+    Some(i) => low.substring(start=0, end=i)
+    None => low
+  }
+  match vendor {
+    "fake" => true
+    "deepseek" =>
+      env_nonempty("DEEPSEEK_API_KEY") || env_nonempty("KB_DEEPSEEK_API_KEY")
+    "qwen" | "qwen-realtime" =>
+      env_nonempty("DASHSCOPE_API_KEY") || env_nonempty("QWEN_API_KEY")
+    "openai" | "openai-realtime" => env_nonempty("OPENAI_API_KEY")
+    "gemini" | "gemini-live" =>
+      env_nonempty("GEMINI_API_KEY") || env_nonempty("GOOGLE_API_KEY")
+    "doubao" => env_nonempty("ARK_API_KEY") || env_nonempty("DOUBAO_API_KEY")
+    "zhipu" => env_nonempty("ZHIPU_API_KEY") || env_nonempty("GLM_API_KEY")
+    "moonshot" =>
+      env_nonempty("MOONSHOT_API_KEY") || env_nonempty("KIMI_API_KEY")
+    "openai-compatible" =>
+      env_nonempty("KB_API_KEY") || env_nonempty("OPENAI_API_KEY")
+    _ => false
+  }
 }
 
 ///|
 fn key_present() -> Bool {
-  match @env.get_env_var("DEEPSEEK_API_KEY") {
-    Some(k) => !k.is_empty()
-    None => false
+  let p = configured_provider()
+  if provider_allowed(p) {
+    provider_has_key(p)
+  } else {
+    env_nonempty("DEEPSEEK_API_KEY") ||
+    env_nonempty("DASHSCOPE_API_KEY") ||
+    env_nonempty("OPENAI_API_KEY") ||
+    env_nonempty("GEMINI_API_KEY")
   }
 }
 
@@ -634,11 +685,34 @@ fn send_agent_text(text : String) -> Unit {
 }
 
 ///|
+/// Realtime planning uses DeepSeek whenever DEEPSEEK_API_KEY is available
+/// (default deepseek:deepseek-flash), otherwise the offline fake provider.
+/// The legacy `Offline demo` checkbox only controls the old CLI Run dry-run.
+fn realtime_provider() -> String {
+  let configured = configured_provider()
+  if provider_allowed(configured) && provider_has_key(configured) {
+    return configured
+  }
+  for
+    candidate in [
+      "deepseek:deepseek-flash", "qwen:qwen3.5-plus", "qwen-realtime:qwen3.8-omni-flash-realtime",
+      "openai-realtime:gpt-realtime-2.1-mini", "gemini-live:gemini-live-1", "openai:gpt-4.1",
+      "fake:demo",
+    ] {
+    if provider_has_key(candidate) {
+      return candidate
+    }
+  }
+  "fake:demo"
+}
+
+///|
 fn provider_for_agent(model : Model) -> String {
-  if model.offline_fake {
-    "fake:demo"
+  let text = trim_task(model.rt.provider_input)
+  if text.is_empty() {
+    realtime_provider()
   } else {
-    configured_provider()
+    text
   }
 }
 
@@ -742,17 +816,25 @@ fn apply_agent_line(rt : Rt, line : String) -> Unit {
         " · " +
         rt.provider
       rt.agent_error = ""
-      rt_log(rt, "agent ready v" + jstr(j, "version"))
+      rt.error_hint = ""
+      rt.agent_version = jstr(j, "version")
+      let lp = jstr(j, "log_path")
+      if !lp.is_empty() {
+        rt.log_path = lp
+      }
+      rt_log(rt, "agent ready v" + rt.agent_version)
     }
     "pong" => ()
     "config" =>
       if jbool(j, "ok") {
         rt.provider = jstr(j, "provider")
+        rt.provider_input = rt.provider
         rt.live = jbool(j, "live")
         rt.agent_status = "Agent: " +
           rt.provider +
           (if rt.live { " · LIVE" } else { " · dry-run" })
         rt.agent_error = ""
+        rt.error_hint = ""
         rt_log(
           rt,
           "config: provider=" +
@@ -761,7 +843,8 @@ fn apply_agent_line(rt : Rt, line : String) -> Unit {
           (if rt.live { "true" } else { "false" }),
         )
       } else {
-        rt.agent_error = jstr(j, "error")
+        rt.agent_error = "模型配置失败: " + jstr(j, "error")
+        rt.error_hint = "请检查 provider 格式 vendor:model 与环境变量 API Key；支持 deepseek / qwen / openai / doubao / zhipu / moonshot / gemini / gemini-live / openai-realtime / qwen-realtime / openai-compatible / fake。"
         rt_log(rt, "config error: " + rt.agent_error)
       }
     "state" => {
@@ -830,6 +913,14 @@ fn apply_agent_line(rt : Rt, line : String) -> Unit {
     "error" => {
       let msg = jstr(j, "message")
       rt.agent_error = msg
+      let hint = jstr(j, "hint")
+      if !hint.is_empty() {
+        rt.error_hint = hint
+      }
+      let lp = jstr(j, "log_path")
+      if !lp.is_empty() {
+        rt.log_path = lp
+      }
       rt_log(rt, "error: " + rt_short(msg, 140))
     }
     "bye" => {
@@ -916,6 +1007,7 @@ fn apply_voice_line(model : Model, line : String) -> Unit {
       let msg = jstr(j, "message")
       rt.voice_error = msg
       rt.voice_status = "Voice error: " + rt_short(msg, 100)
+      rt.error_hint = "语音识别失败：请检查 Windows 麦克风权限、默认输入设备和已安装的中文语音识别器；也可以先直接用文字输入。"
       rt_log(rt, "voice error: " + rt_short(msg, 160))
     }
     "done" => ()
@@ -931,6 +1023,7 @@ fn voice_toggle(model : Model) -> Unit {
     if rc != 0 {
       rt.voice_error = "kb-voice.exe not found (build tools/voice or reinstall kb)."
       rt.voice_status = "Voice: unavailable"
+      rt.error_hint = "未找到 kb-voice.exe：运行 tools\\voice\\build-voice.ps1 或重新安装 kb 0.4.0 MSI。"
       rt_log(rt, "voice helper missing (rc=" + rc.to_string() + ")")
       return
     }
@@ -990,6 +1083,7 @@ fn send_realtime_runtime(model : Model) -> Unit {
     if rc != 0 {
       rt.agent_error = "kb-agent.exe not found (build src/cmd/agent or reinstall kb)."
       rt.agent_status = "Agent: unavailable"
+      rt.error_hint = "未找到 kb-agent.exe：构建 src/cmd/agent 或重新安装 kb 0.4.0 MSI。"
       rt_log(rt, "agent helper missing (rc=" + rc.to_string() + ")")
       return
     }
@@ -1215,7 +1309,7 @@ pub fn Model::new() -> Model {
     listening: false,
     voice_level: 0,
     live: false,
-    provider: "fake:demo",
+    provider: realtime_provider(),
     confirm_active: false,
     confirm_id: "",
     confirm_line: "",
@@ -1226,7 +1320,11 @@ pub fn Model::new() -> Model {
     rt_input: "",
     voice_error: "",
     agent_error: "",
+    error_hint: "",
     takeover_note: "",
+    provider_input: realtime_provider(),
+    log_path: "",
+    agent_version: "",
   }
   {
     task: "Say hello in one short sentence, then finish with done \"ok\".",
@@ -1325,15 +1423,16 @@ pub fn update(model : Model, msg : Msg) -> Model {
   match msg {
     SetTask(s) => with_model(model, task=s)
     SetKbPath(s) => with_model(model, kb_path=s)
-    ToggleFake(v) => {
-      let next = with_model(model, offline_fake=v)
-      model.rt.configured = false
-      if proc_alive_ffi(0) != 0 {
-        send_agent_config(next)
-        rt_log(next.rt, "provider switched: " + provider_for_agent(next))
-      }
-      next
-    }
+    ToggleFake(v) =>
+      with_model(
+        model,
+        offline_fake=v,
+        last_status=if v {
+          "Legacy offline demo on"
+        } else {
+          "Legacy offline demo off"
+        },
+      )
     RunTask => run_task(model)
     Refresh => {
       let kb = resolve_kb_path()
@@ -1448,6 +1547,59 @@ pub fn update(model : Model, msg : Msg) -> Model {
           rt.confirm_active = false
         }
       }
+      model
+    }
+    SetProviderInput(s) => {
+      model.rt.provider_input = s
+      model
+    }
+    ApplyProvider => {
+      let p = provider_for_agent(model)
+      rt_log(model.rt, "apply model: " + p)
+      model.rt.configured = false
+      if proc_alive_ffi(0) != 0 {
+        send_agent_config(model)
+      }
+      with_model(model, last_status="Model: " + p)
+    }
+    CopyDiagnostics => {
+      let rt = model.rt
+      let diag = "kb-ui v" +
+        (if rt.agent_version.is_empty() { "?" } else { rt.agent_version }) +
+        "\nplatform=" +
+        platform_label() +
+        "\nprovider=" +
+        rt.provider +
+        "\nprovider_input=" +
+        rt.provider_input +
+        "\nstate=" +
+        state_key(rt.state) +
+        "\nlive=" +
+        (if rt.live { "true" } else { "false" }) +
+        "\nvoice_status=" +
+        rt.voice_status +
+        "\nagent_status=" +
+        rt.agent_status +
+        "\nvoice_error=" +
+        rt.voice_error +
+        "\nagent_error=" +
+        rt.agent_error +
+        "\nerror_hint=" +
+        rt.error_hint +
+        "\nlog_path=" +
+        rt.log_path +
+        "\n--- recent log ---\n" +
+        rt.log_text
+      match @clipboard.write_text(diag) {
+        Ok(_) => rt_log(rt, "diagnostics copied to clipboard")
+        Err(e) => rt_log(rt, "copy diagnostics failed: " + e)
+      }
+      model
+    }
+    DismissError => {
+      model.rt.agent_error = ""
+      model.rt.voice_error = ""
+      model.rt.error_hint = ""
       model
     }
     Noop => model
@@ -1763,13 +1915,11 @@ fn realtime_card(model : Model) -> @moui.View[Msg] {
     "  |  " +
     rt.agent_status +
     "  |  " +
-    hotkey_status_ref.val +
-    (if rt.voice_error.is_empty() { "" } else { "  |  " + rt.voice_error }) +
-    (if rt.agent_error.is_empty() { "" } else { "  |  " + rt.agent_error })
+    hotkey_status_ref.val
   let children : Array[@moui.View[Msg]] = [
     left_title("Realtime voice & computer use (Skydive-style)"),
     left_caption(
-      "Press Talk or Ctrl+Shift+Space and speak, or type below. kb streams Idle → Listening → Thinking → Working → Done, accepts mid-task steering, pauses when you move the mouse or type outside kb (user takeover), and stops on Esc×2. Voice capture/ASR is local (Windows SAPI zh-CN); planning stays DeepSeek-only or offline fake.",
+      "Press Talk or Ctrl+Shift+Space and speak, or type below. kb streams Idle → Listening → Thinking → Working → Done, accepts mid-task steering, pauses when you move the mouse or type outside kb (user takeover), and stops on Esc×2. Voice capture/ASR is local (Windows SAPI zh-CN). Realtime planning auto-selects a model whose API key is present (deepseek / qwen / openai / gemini / realtime providers), falls back to fake:demo without keys, and captures the screen for planning while input stays dry-run unless Live control is on. Edit Model and click Apply model to switch provider:model.",
       800.0, true,
     ),
     @views.wrap(
@@ -1777,6 +1927,24 @@ fn realtime_card(model : Model) -> @moui.View[Msg] {
       width=800.0,
       spacing=8.0,
       row_spacing=8.0,
+    ),
+    @views.row(
+      [
+        left_caption("Model", 46.0, false),
+        @views.text_field(
+          rt.provider_input,
+          on_input=fn(s) { SetProviderInput(s) },
+          placeholder="vendor:model e.g. deepseek:deepseek-flash / qwen:qwen3.5-plus / gemini-live:gemini-live-1 / fake:demo",
+          variant=@views.TextFieldVariant::Plain,
+          width=620.0,
+        ),
+        @views.button(
+          "Apply model",
+          on_click=ApplyProvider,
+          variant=@views.ButtonVariant::Outline,
+        ),
+      ],
+      spacing=8.0,
     ),
     @views.row(
       [
@@ -1827,6 +1995,45 @@ fn realtime_card(model : Model) -> @moui.View[Msg] {
   if !rt.takeover_note.is_empty() {
     children.push(left_text("! " + rt.takeover_note, 800.0, true))
   }
+  if !rt.agent_error.is_empty() || !rt.voice_error.is_empty() {
+    children.push(@views.divider())
+    children.push(left_title("Error / 诊断"))
+    if !rt.agent_error.is_empty() {
+      children.push(left_text("Agent: " + rt.agent_error, 800.0, true))
+    }
+    if !rt.voice_error.is_empty() {
+      children.push(left_text("Voice: " + rt.voice_error, 800.0, true))
+    }
+    if !rt.error_hint.is_empty() {
+      children.push(left_text("建议: " + rt.error_hint, 800.0, true))
+    }
+    children.push(
+      @views.row(
+        [
+          @views.button(
+            "Copy diagnostics",
+            on_click=CopyDiagnostics,
+            variant=@views.ButtonVariant::Outline,
+          ),
+          @views.button(
+            "Dismiss",
+            on_click=DismissError,
+            variant=@views.ButtonVariant::Ghost,
+          ),
+          left_caption(
+            if rt.log_path.is_empty() {
+              "日志: 尚未连接 kb-agent"
+            } else {
+              "日志: " + rt.log_path
+            },
+            420.0,
+            true,
+          ),
+        ],
+        spacing=10.0,
+      ),
+    )
+  }
   if rt.confirm_active {
     let secs = ((rt.confirm_ticks + 19) / 20).to_string()
     children.push(@views.divider())
@@ -1864,7 +2071,17 @@ fn realtime_card(model : Model) -> @moui.View[Msg] {
     )
   }
   children.push(@views.divider())
-  children.push(left_caption("Activity log", 800.0, false))
+  children.push(
+    left_caption(
+      if rt.log_path.is_empty() {
+        "Activity log (JSONL agent log path becomes available when kb-agent is ready)"
+      } else {
+        "Activity log · local JSONL: " + rt.log_path
+      },
+      800.0,
+      true,
+    ),
+  )
   children.push(
     @views.text_area(
       rt.log_text,
@@ -1897,7 +2114,7 @@ pub fn view(model : Model) -> @moui.View[Msg] {
       left_title("kb  (Klein Bottle)"),
       @views.text("未知没有边界，探索永无止境").caption(),
       @views.text(
-        "MoonBit computer-use agent core | DeepSeek-only | cross-platform UI (MoUI + Skia)",
+        "MoonBit computer-use agent core | multi-provider (DeepSeek / Qwen / OpenAI / Gemini Live / fake) | cross-platform UI (MoUI + Skia)",
       ).caption(),
     ],
     spacing=4.0,
@@ -1912,7 +2129,7 @@ pub fn view(model : Model) -> @moui.View[Msg] {
         tone=state_tone(model.state),
       ),
       @views.badge(
-        "Provider lock: DeepSeek + fake only",
+        "Provider registry: DeepSeek / Qwen / OpenAI / Gemini Live / fake",
         tone=@views.BadgeTone::Success,
       ),
       @views.badge(
@@ -1928,7 +2145,7 @@ pub fn view(model : Model) -> @moui.View[Msg] {
         },
       ),
       @views.badge("Platform: " + platform, tone=@views.BadgeTone::Neutral),
-      @views.badge("v0.3.1", tone=@views.BadgeTone::Accent),
+      @views.badge("v0.4.0", tone=@views.BadgeTone::Accent),
     ],
     width=840.0,
     spacing=8.0,
@@ -1938,32 +2155,47 @@ pub fn view(model : Model) -> @moui.View[Msg] {
   let status_children : Array[@moui.View[Msg]] = [
     left_title("Status"),
     left_text(
-      "Provider lock: only deepseek:<model> and offline fake:<name> are enabled; OpenAI, Anthropic, Gemini, OpenRouter, Ollama, vLLM and every other LLM API are disabled.",
+      "Provider registry: Chat Completions vendors (deepseek, qwen, doubao, zhipu, moonshot, openai, gemini OpenAI-compatible, openai-compatible via KB_BASE_URL), realtime WebSocket vendors (gemini-live, openai-realtime, qwen-realtime) and offline fake. Select the realtime model in the Model field above or via KB_PROVIDER; remote deciders remain disabled.",
       800.0, true,
     ),
     left_text(
-      "Configured provider: " +
-      provider +
-      (if allowed {
-        "  [ok]"
+      "Configured realtime provider: " +
+      model.rt.provider +
+      "   |   requested: " +
+      provider_for_agent(model) +
+      (if provider_has_key(provider_for_agent(model)) {
+        "  [key ready]"
+      } else if provider_allowed(provider_for_agent(model)) {
+        "  [key missing]"
       } else {
-        "  [BLOCKED - only deepseek / fake allowed]"
+        "  [unknown provider]"
       }),
       800.0,
       true,
     ),
     left_text(
-      "DEEPSEEK_API_KEY: " +
-      (if has_key {
-        "set (value hidden)"
+      "API keys (values hidden): DeepSeek=" +
+      (if env_nonempty("DEEPSEEK_API_KEY") ||
+        env_nonempty("KB_DEEPSEEK_API_KEY") {
+        "set"
       } else {
-        "missing (fake:demo still works)"
+        "missing"
       }) +
-      "   |   base URL: " +
-      env_first(
-        ["KB_DEEPSEEK_BASE_URL", "DEEPSEEK_BASE_URL"],
-        "https://api.deepseek.com",
-      ),
+      " · Qwen=" +
+      (if env_nonempty("DASHSCOPE_API_KEY") || env_nonempty("QWEN_API_KEY") {
+        "set"
+      } else {
+        "missing"
+      }) +
+      " · OpenAI=" +
+      (if env_nonempty("OPENAI_API_KEY") { "set" } else { "missing" }) +
+      " · Gemini=" +
+      (if env_nonempty("GEMINI_API_KEY") || env_nonempty("GOOGLE_API_KEY") {
+        "set"
+      } else {
+        "missing"
+      }) +
+      " · others via KB_API_KEY / vendor env",
       800.0,
       true,
     ),
@@ -2122,7 +2354,7 @@ pub fn view(model : Model) -> @moui.View[Msg] {
         @views.row(
           [
             @views.checkbox(
-              "Offline demo (fake:demo | no key | no network | no cost)",
+              "Offline demo for legacy Run dry-run (fake:demo | no key | no network | no cost)",
               checked=model.offline_fake,
               on_change=fn(v) { ToggleFake(v) },
             ),

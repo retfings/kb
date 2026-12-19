@@ -1,5 +1,5 @@
 ///|
-test "provider lockdown: only deepseek and fake are enabled" {
+test "provider registry: chat, realtime and fake presets" {
   guard validate_provider_spec("deepseek:deepseek-flash") is Ok((v, m)) else {
     fail("deepseek should be allowed")
   }
@@ -9,6 +9,26 @@ test "provider lockdown: only deepseek and fake are enabled" {
     fail("deepseek default model")
   }
   assert_eq(m2, "deepseek-flash")
+  guard validate_provider_spec("qwen:qwen3.5-plus") is Ok((vq, mq)) else {
+    fail("qwen should be allowed")
+  }
+  assert_eq(vq, "qwen")
+  assert_eq(mq, "qwen3.5-plus")
+  guard validate_provider_spec("gemini-live:") is Ok((vg, mg)) else {
+    fail("gemini-live default model")
+  }
+  assert_eq(vg, "gemini-live")
+  assert_eq(mg, "gemini-live-1")
+  guard validate_provider_spec("qwen-realtime:") is Ok((vr, mr)) else {
+    fail("qwen-realtime default model")
+  }
+  assert_eq(vr, "qwen-realtime")
+  assert_eq(mr, "qwen3.8-omni-flash-realtime")
+  guard validate_provider_spec("openai-realtime:") is Ok((vo, mo)) else {
+    fail("openai-realtime default model")
+  }
+  assert_eq(vo, "openai-realtime")
+  assert_eq(mo, "gpt-realtime-2.1-mini")
   guard validate_provider_spec("fake:demo") is Ok((v3, m3)) else {
     fail("fake should be allowed")
   }
@@ -18,17 +38,15 @@ test "provider lockdown: only deepseek and fake are enabled" {
     fail("fake default model")
   }
   assert_eq(m4, "scripted")
-  for
-    spec in [
-      "openai:gpt-4", "anthropic:claude", "claude:x", "gemini:gemini-1", "google:x",
-      "openrouter:foo", "vercel:x", "chatgpt:gpt-5", "codex", "openai-compatible:llama",
-      "ollama:qwen", "lmstudio:x", "vllm:x", "openai-realtime:x", "gemini-live:x",
-      "gemini-computer-use:x", "realtime:x", "unknown:model",
-    ] {
+  // Vendors without a default model require vendor:<model>.
+  match validate_provider_spec("openai:") {
+    Err(e) => assert_true(e.contains("requires a model"))
+    Ok(_) => fail("openai: needs an explicit model")
+  }
+  for spec in ["anthropic:claude", "claude:x", "unknown:model", "llamacpp:x"] {
     match validate_provider_spec(spec) {
-      Err(e) =>
-        assert_true(e.contains("disabled in kb") || e.contains("no provider"))
-      Ok(_) => fail("vendor must be disabled: " + spec)
+      Err(e) => assert_true(e.contains("unknown provider"))
+      Ok(_) => fail("unknown vendor must be rejected: " + spec)
     }
   }
 }

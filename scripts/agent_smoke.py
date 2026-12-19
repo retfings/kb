@@ -66,6 +66,15 @@ try:
     ev = drain(2.0)
     assert any(e.get("type") == "done" for e in ev), "fake planner demo did not finish"
     assert not any(e.get("type") == "confirm.request" for e in ev), "benign demo should not confirm"
+    send({"type": "text", "text": "你好 我现在是在哪个屏幕上面"})
+    ev = drain(1.2)
+    done = next((e for e in ev if e.get("type") == "done"), None)
+    assert done is not None and "显示器" in done.get("summary", "") and "前台窗口" in done.get("summary", ""), "screen question should be answered locally"
+    assert not any(e.get("type") == "action" and e.get("line") == "plan" for e in ev), "screen question should not call planner"
+    send({"type": "text", "text": "棉袄你好"})
+    ev = drain(1.0)
+    done = next((e for e in ev if e.get("type") == "done"), None)
+    assert done is not None and "你好，我是 kb" in done.get("summary", ""), "noisy greeting should be normalized"
     send({"type": "stop"})
     send({"type": "shutdown"})
     drain(0.5)

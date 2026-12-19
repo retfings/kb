@@ -1,6 +1,6 @@
 name = "retfings/kb_ui"
 
-version = "0.3.1"
+version = "0.4.0"
 
 preferred_target = "native"
 
@@ -17,4 +17,5 @@ import {
   "justjavac/global_hotkey@0.1.6",
   "moonbit-community/proton_auto_launch@0.12.0",
   "justjavac/windows_subsystem@0.1.6",
+  "justjavac/clipboard@0.1.7",
 }

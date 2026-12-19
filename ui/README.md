@@ -8,10 +8,12 @@
 
 - **状态 Logo（参考 Skydive）**：Idle / Listening / Thinking / Working / Paused / Can't find Search / Done，界面内 MoUI Canvas 矢量绘制，`assets/states/` 同时提供 PNG/ICO/SVG；点击 `Use` 可预览/设为当前状态并同步托盘图标
 - **实时语音 & Computer Use 面板（Windows 优先，Skydive-style）**：`kb-agent`（常驻会话、NDJSON stdio）、`kb-voice`（本地 Windows SAPI 中文识别）、Companion Overlay（置顶/点击穿透/不进入截图）、Talk / Pause / Stop、`Ctrl+Shift+Space` 热键（复用 `justjavac/global_hotkey`）、实时字幕与活动日志、5 秒确认倒计时、barge-in、任务中 steering、真实键鼠接管暂停；默认 dry-run + offline fake，勾选 `Live control` 才注入真实输入。详见 [`docs/REALTIME.md`](../docs/REALTIME.md)
-- **生态复用**：开机自启用 `moonbit-community/proton_auto_launch`（identifier `kb`），Windows 无控制台窗口用 `justjavac/windows_subsystem`（PE subsystem=GUI）；托盘/Overlay/键鼠接管钩子/语音 helper 无合适库或与 MoUI 事件循环冲突，保留最小自定义 C/C# FFI。完整调研表与「不重复造轮子，没有就自己写 FFI」原则见根 [`README.md`](../README.md)
+- **模型切换与多供应商**：`Model` 输入框 + `Apply model` 支持 `vendor:model`（deepseek / qwen / doubao / zhipu / moonshot / openai / gemini / openai-compatible / gemini-live / openai-realtime / qwen-realtime / fake）；状态区显示当前模型、请求模型与 API Key 是否配置（不显示值）
+- **错误反馈与日志诊断**：agent/voice 错误显示在 `Error / 诊断` 面板（错误信息 + 中文建议 + 日志路径）；`Copy diagnostics` 用 `justjavac/clipboard` 复制诊断包，`Dismiss` 关闭；Activity log 标题显示 `%LOCALAPPDATA%\kb\logs\agent-<pid>.jsonl` 路径，可配合 `scripts/auto_iterate.py` 做日志驱动迭代
+- **生态复用**：开机自启用 `moonbit-community/proton_auto_launch`（identifier `kb`），Windows 无控制台窗口用 `justjavac/windows_subsystem`（PE subsystem=GUI），诊断复制用 `justjavac/clipboard`；托盘/Overlay/键鼠接管钩子/语音 helper 无合适库或与 MoUI 事件循环冲突，保留最小自定义 C/C# FFI。完整调研表与「不重复造轮子，没有就自己写 FFI」原则见根 [`README.md`](../README.md)
 - **Windows 系统托盘小图标**：`native_tray.c` 用 `Shell_NotifyIconW` 创建，可设置跟随状态 / 经典 logo / 隐藏；左键唤起窗口，右键菜单 Open kb / Talk·Mute / Pause·Resume / Stop task / Exit；关闭窗口默认隐藏到托盘继续运行（托盘菜单 Exit 才真正退出，隐藏托盘图标时关闭窗口会正常退出）；可勾选 “Start kb when Windows starts” 写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 实现登录后自动显示托盘图标；设置持久化到 `%LOCALAPPDATA%\kb\ui-settings.txt`
 - 经典 Klein Bottle **logo**（`assets/kb-logo.svg/png`）
-- **Provider 封锁状态**：只启用 DeepSeek 与离线 `fake:demo`，其余 LLM API 全部禁用
+- **多供应商注册表**：支持 Chat Completions（deepseek / qwen / doubao / zhipu / moonshot / openai / gemini / openai-compatible）、Realtime WebSocket（gemini-live / openai-realtime / qwen-realtime）和离线 `fake:demo`；实时面板显示当前模型与 key 状态
 - DeepSeek key 是否设置（只显示 `set / missing`，不显示值）、base URL、平台、runs 目录
 - **kb CLI 自动定位**：`KB_CLI` → `../_build/.../cmd/main/main.exe` → `_build/...` → `PATH`；也可在界面里编辑并 Refresh
 - **Task 输入框 + Run dry-run**：勾选 `Offline demo`（默认）时使用 `fake:demo`，不联网、不花钱；取消勾选后用 `deepseek:deepseek-flash`（会使用 API key）

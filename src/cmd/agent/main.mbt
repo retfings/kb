@@ -11,6 +11,26 @@
 extern "C" fn shell_open_ffi(target : Bytes) -> Int32 = "kb_agent_shell_open"
 
 ///|
+extern "C" fn screen_info_ffi() -> Bytes = "kb_agent_screen_info"
+
+///|
+extern "C" fn log_path_ffi() -> Bytes = "kb_agent_log_path"
+
+///|
+#borrow(line)
+extern "C" fn log_line_ffi(is_out : Int32, line : Bytes) -> Unit = "kb_agent_log"
+
+///|
+fn log_path_text() -> String {
+  decode_utf8(log_path_ffi())
+}
+
+///|
+fn decode_utf8(b : Bytes) -> String {
+  @utf8.decode_lossy(b[:])
+}
+
+///|
 fn now_s() -> Double {
   @env.now().to_double() / 1000.0
 }
@@ -51,8 +71,10 @@ fn obj(pairs : Array[(String, Json)]) -> Json {
 
 ///|
 async fn emit(j : Json) -> Unit {
+  let line = j.stringify()
+  log_line_ffi(1, @ffi.to_cstr(line))
   try {
-    @stdio.stdout.write(j.stringify() + "\n")
+    @stdio.stdout.write(line + "\n")
   } catch {
     _ => ()
   }
@@ -193,11 +215,31 @@ async fn emit_done(summary : String) -> Unit {
 }
 
 ///|
+fn error_hint(message : String) -> String {
+  let low = message.to_lower()
+  if low.contains("no api key") || low.contains("api key") || low.contains("http 401") || low.contains("http 403") {
+    "请检查模型供应商对应的 API Key 环境变量（DEEPSEEK_API_KEY / DASHSCOPE_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY 等），或把模型切换为 fake:demo。"
+  } else if low.contains("timed out") || low.contains("timeout") {
+    "模型或网络响应超时；已尝试自动重试。请检查网络/代理，或降低截图尺寸/换用更快的模型。"
+  } else if low.contains("connection") || low.contains("network") || low.contains("stream failed") || low.contains("readerclosed") {
+    "连接模型服务失败；请检查网络、代理和 base URL（openai-compatible 可用 KB_BASE_URL）。"
+  } else if low.contains("最大步数") || low.contains("max turns") {
+    "任务达到最大轮数；可以拆分任务、减少步骤，或提高 max-turns。"
+  } else if low.contains("denied") || low.contains("confirm") {
+    "动作被安全门拦截或未确认；请确认任务描述，必要时在界面上 Approve 或重试。"
+  } else {
+    "可点击 Copy diagnostics 复制诊断信息与最近日志，或运行 scripts/auto_iterate.py 汇总日志定位问题。"
+  }
+}
+
+///|
 async fn emit_error(message : String) -> Unit {
   emit(
     obj([
       ("type", Json::string("error")),
       ("message", Json::string(message)),
+      ("hint", Json::string(error_hint(message))),
+      ("log_path", Json::string(log_path_text())),
     ]),
   )
 }
@@ -221,7 +263,8 @@ fn make_cfg(agent : Agent) -> @kb.Config {
   cfg.live = agent.live
   cfg.dry_run = !agent.live
   cfg.yes_live = agent.live
-  cfg.capture = agent.live
+  cfg.capture = agent.live ||
+    agent.provider_spec.to_lower().has_prefix("deepseek")
   cfg.quiet = true
   cfg.confirmations = agent.confirmations
   cfg.no_confirm = !agent.confirmations
@@ -509,9 +552,82 @@ fn scroll_step(text : String) -> Int32 {
 ///|
 enum Quick {
   Greeting
+  ScreenQuestion
   Lines(Array[String])
   QuickError(String)
   Planner
+}
+
+///|
+fn kv_get(raw : String, key : String) -> String {
+  for line in raw.split("\n").to_array() {
+    let l = line.to_owned()
+    match l.find("=") {
+      Some(i) => {
+        let k = clean(l.substring(start=0, end=i))
+        if k == key {
+          return clean(l.substring(start=i + 1))
+        }
+      }
+      None => ()
+    }
+  }
+  ""
+}
+
+///|
+fn kv_int(raw : String, key : String, fallback : Int32) -> Int32 {
+  let v = kv_get(raw, key)
+  if v.is_empty() {
+    fallback
+  } else {
+    @string.parse_int(v) catch {
+      _ => fallback
+    }
+  }
+}
+
+///|
+fn build_screen_reply(raw : String) -> String {
+  if clean(raw).is_empty() {
+    return "当前无法读取屏幕/前台窗口信息（本地屏幕信息查询目前仅支持 Windows）。"
+  }
+  let title = kv_get(raw, "title")
+  let process = kv_get(raw, "process")
+  let idx = kv_int(raw, "monitor_index", 1)
+  let count = kv_int(raw, "monitor_count", 1)
+  let width = kv_int(raw, "monitor_width", 0)
+  let height = kv_int(raw, "monitor_height", 0)
+  let primary = kv_int(raw, "monitor_primary", 1) == 1
+  let cursor_idx = kv_int(raw, "cursor_monitor", idx)
+  let monitor_label = if count > 1 {
+    "第 " + idx.to_string() + "/" + count.to_string() + " 个显示器"
+  } else {
+    "显示器（共 1 个）"
+  }
+  let role = if primary { "主显示器" } else { "扩展显示器" }
+  let size_text = if width > 0 && height > 0 {
+    width.to_string() + "×" + height.to_string()
+  } else {
+    "尺寸未知"
+  }
+  let window_title = if title.is_empty() { "（无标题窗口）" } else { title }
+  let app_name = if process.is_empty() { "未知应用" } else { process }
+  let mut reply = "你现在在" +
+    monitor_label +
+    "上（" +
+    size_text +
+    "，" +
+    role +
+    "），前台窗口是「" +
+    window_title +
+    "」（应用：" +
+    app_name +
+    "）。"
+  if cursor_idx != idx && cursor_idx > 0 {
+    reply = reply + " 鼠标当前在第 " + cursor_idx.to_string() + " 个显示器上。"
+  }
+  reply
 }
 
 ///|
@@ -528,11 +644,51 @@ fn quick_plan(agent : Agent, raw : String) -> Quick {
     old=".",
     new="",
   )
+  let compact = trimmed.replace_all(old=" ", new="").replace_all(
+    old="\t",
+    new="",
+  ).replace_all(old=",", new="").replace_all(old="，", new="")
+  let has_screen_word = compact.contains("屏幕") ||
+    compact.contains("显示器") ||
+    compact.contains("窗口") ||
+    compact.contains("应用") ||
+    compact.contains("界面")
+  let is_screen_q = compact.contains("哪个屏幕") ||
+    compact.contains("哪个显示器") ||
+    compact.contains("什么屏幕") ||
+    compact.contains("哪个窗口") ||
+    compact.contains("什么窗口") ||
+    compact.contains("当前窗口") ||
+    compact.contains("什么应用") ||
+    compact.contains("哪个应用") ||
+    compact.contains("什么界面") ||
+    compact.contains("哪个界面") ||
+    compact.contains("屏幕上面") ||
+    compact.contains("在屏幕上") ||
+    (has_screen_word &&
+      (compact.contains("我在") ||
+        compact.contains("我现在") ||
+        compact.contains("当前") ||
+        compact.contains("哪个") ||
+        compact.contains("什么") ||
+        compact.contains("哪根") ||
+        compact.contains("在哪") ||
+        compact.contains("哪里") ||
+        compact.contains("哪儿") ||
+        compact.contains("上面")))
+  if is_screen_q {
+    let info = @utf8.decode_lossy(screen_info_ffi()[:])
+    if !clean(info).is_empty() {
+      return ScreenQuestion
+    }
+  }
   if trimmed == "你好" ||
     trimmed == "您好" ||
     trimmed == "hello" ||
     trimmed == "hi" ||
-    trimmed == "嗨" {
+    trimmed == "嗨" ||
+    (trimmed.has_suffix("你好") && trimmed.length() <= 12) ||
+    (trimmed.has_prefix("你好") && trimmed.length() <= 8) {
     return Greeting
   }
   let frame = make_frame(agent)
@@ -737,6 +893,7 @@ async fn run_planner(
   let mut status = "max_turns"
   let mut error_msg = ""
   let mut done = false
+  let mut stream_retries = 0
   emit_state(
     agent,
     "thinking",
@@ -903,6 +1060,44 @@ async fn run_planner(
       break
     }
     if status == "error" {
+      let low_err = error_msg.to_lower()
+      let transient = low_err.contains("http 429") ||
+        low_err.contains("http 500") ||
+        low_err.contains("http 502") ||
+        low_err.contains("http 503") ||
+        low_err.contains("http 504") ||
+        low_err.contains("timed out") ||
+        low_err.contains("timeout") ||
+        low_err.contains("connection") ||
+        low_err.contains("readerclosed") ||
+        low_err.contains("stream failed")
+      if transient && stream_retries < 2 && !had_cmd.val {
+        stream_retries += 1
+        let wait_s = stream_retries
+        emit_action(
+          agent,
+          "retry",
+          "start",
+          "自动重试 " +
+          stream_retries.to_string() +
+          "/2：" +
+          shorten(error_msg, 100),
+        )
+        emit_state(
+          agent,
+          "thinking",
+          "模型调用失败，" +
+          wait_s.to_string() +
+          "s 后自动重试（" +
+          stream_retries.to_string() +
+          "/2）…",
+        )
+        @async.sleep(wait_s * 1000)
+        error_msg = ""
+        status = "max_turns"
+        turn -= 1
+        continue
+      }
       break
     }
     if !rejected.val {
@@ -992,7 +1187,15 @@ async fn run_task_loop(agent : Agent, initial_task : String) -> Unit {
       match quick_plan(agent, task) {
         Greeting => {
           emit_state(agent, "thinking", "Thinking…")
-          let reply = "你好，我是 kb。试试说“向下滚动”或打开网址，也可以直接打字下指令。"
+          let reply = "你好，我是 kb。试试说“向下滚动”、问我“现在在哪个屏幕”，或直接打字下指令。"
+          emit_say(reply)
+          emit_state(agent, "done", reply)
+          emit_done(reply)
+        }
+        ScreenQuestion => {
+          emit_state(agent, "thinking", "正在读取当前屏幕和前台窗口…")
+          let info = @utf8.decode_lossy(screen_info_ffi()[:])
+          let reply = build_screen_reply(info)
           emit_say(reply)
           emit_state(agent, "done", reply)
           emit_done(reply)
@@ -1209,6 +1412,7 @@ async fn process_line(
   if trimmed.is_empty() {
     return
   }
+  log_line_ffi(0, @ffi.to_cstr(trimmed))
   let j = @json.parse(trimmed[:]) catch {
     _ => {
       emit_error("invalid JSON line")
@@ -1342,6 +1546,7 @@ async fn emit_ready(agent : Agent) -> Unit {
       ("platform", Json::string(agent.platform)),
       ("live", Json::boolean(agent.live)),
       ("protocol", Json::number(1.0)),
+      ("log_path", Json::string(log_path_text())),
     ]),
   )
 }
