@@ -97,10 +97,10 @@ extern "C" fn poll_timer_start_ffi(
   call_closure : FuncRef[(() -> Unit) -> Unit],
   interval_ms : Double,
   tick : () -> Unit,
-) -> UInt64 = "kb_ui_timer_start"
+) -> UInt64 = "kb_tray_poll_timer_start"
 
 ///|
-extern "C" fn poll_timer_cancel_ffi(handle : UInt64) -> Unit = "kb_ui_timer_cancel"
+extern "C" fn poll_timer_cancel_ffi(handle : UInt64) -> Unit = "kb_tray_poll_timer_cancel"
 
 ///|
 fn decode_utf8(b : Bytes) -> String {

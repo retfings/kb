@@ -39,7 +39,7 @@ pub fn view(model : Model) -> @moui.View[Msg] {
       left_title("kb  (Klein Bottle)"),
       @views.text("未知没有边界，探索永无止境").caption(),
       @views.text(
-        "MoonBit computer-use agent core | multi-provider (DeepSeek / Qwen / OpenAI / Gemini Live / fake) | cross-platform UI (MoUI + Skia)",
+        "MoonBit computer-use agent core | multi-provider chat + realtime voice | cross-platform UI (MoUI + Skia)",
       ).caption(),
     ],
     spacing=4.0,
@@ -54,7 +54,7 @@ pub fn view(model : Model) -> @moui.View[Msg] {
         tone=state_tone(model.state),
       ),
       @views.badge(
-        "Provider registry: DeepSeek / Qwen / OpenAI / Gemini / Grok / Azure / Doubao / Baidu / Nova / fake",
+        "Providers: DeepSeek / Qwen / Doubao / Zhipu / Moonshot / OpenAI / Gemini / realtime / fake",
         tone=@views.BadgeTone::Success,
       ),
       @views.badge(
@@ -301,7 +301,7 @@ pub fn view(model : Model) -> @moui.View[Msg] {
           spacing=8.0,
         ),
         left_caption(
-          "Tip: keep Offline demo checked for free scripted runs, or uncheck it to plan with DeepSeek Flash (uses your API key).",
+          "Tip: keep Offline demo checked for free scripted runs, or uncheck it to plan with the configured provider (uses its API key).",
           800.0, true,
         ),
         @views.text_area(

@@ -205,7 +205,7 @@ pub fn Model::new() -> Model {
     output: "Welcome to kb (Klein Bottle).\n\n" +
     "- Realtime voice & computer use: Ctrl+Shift+Space to talk, Esc×2 to stop; typed commands work too.\n" +
     "- The UI is built with MoUI + Skia and runs on Windows, macOS and Linux.\n" +
-    "- Only DeepSeek and the offline fake provider are enabled in kb.\n" +
+    "- Chat and realtime providers are selected as vendor:model (deepseek / qwen / doubao / zhipu / moonshot / openai / gemini / realtime vendors / openai-compatible / fake).\n" +
     "- Realtime mode starts in dry-run; enable Live control in the realtime card to inject input.\n" +
     "- Legacy `Run dry-run` below invokes the kb CLI in dry-run mode.\n" +
     "- Logo states: Idle / Listening / Thinking / Working / Paused / Can't find Search / Done.\n",
@@ -235,7 +235,7 @@ fn run_task(model : Model) -> Model {
   let provider = if model.offline_fake {
     "fake:demo"
   } else {
-    "deepseek:deepseek-flash"
+    provider_for_agent(model)
   }
   if kb.is_empty() {
     model.rt.state = SearchError
@@ -262,7 +262,7 @@ fn run_task(model : Model) -> Model {
   let offline_note = if model.offline_fake {
     ">>> offline fake demo: no API key, no network, no cost\n\n"
   } else {
-    ">>> DeepSeek API: this may use your API quota (DEEPSEEK_API_KEY)\n\n"
+    ">>> provider " + provider + ": this may use your API quota\n\n"
   }
   let header = ">>> provider=" +
     provider +

@@ -28,6 +28,18 @@ test "model updates from messages" {
 }
 
 ///|
+test "dry-run follows the configured provider and welcome copy lists the registry" {
+  let m = Model::new()
+  assert_false(m.output.contains("Only DeepSeek"))
+  let m2 = update(m, ToggleFake(false))
+  let m3 = update(m2, SetProviderInput("fake:demo"))
+  let m4 = update(m3, RunTask)
+  assert_eq(m4.last_exit, 0)
+  assert_true(m4.output.contains("provider=fake:demo"))
+  assert_true(m4.output.contains("result: done"))
+}
+
+///|
 test "realtime agent events update state, transcript and confirmation" {
   let m = Model::new()
   apply_agent_line(

@@ -254,11 +254,13 @@ fn load_ui_settings() -> (KbState, String) {
   let mut tray_mode = "state"
   let raw = decode_utf8(settings_load_ffi())
   for line in raw.split("\n").to_array() {
-    let l = line.to_owned()
+    // Trim CR/whitespace so CRLF files (e.g. edited on Windows or written by
+    // another tool) still parse instead of silently falling back to Idle.
+    let l = trim_task(line.to_owned())
     match l.find("=") {
       Some(i) => {
-        let key = l.substring(start=0, end=i)
-        let value = l.substring(start=i + 1)
+        let key = trim_task(l.substring(start=0, end=i))
+        let value = trim_task(l.substring(start=i + 1))
         if key == "state" {
           match state_from_key(value) {
             Some(s) => state = s

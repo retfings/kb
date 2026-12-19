@@ -579,6 +579,12 @@ fn poll_runtime(model : Model) -> Model {
     rt_log(rt, "config sent: provider=" + provider_for_agent(model))
   }
   let flags = tray_poll_events_ffi()
+  if (flags & 16) != 0 {
+    // Tray menu Exit: clean up tray/overlay/child helpers and quit the UI process.
+    rt_log(rt, "tray Exit requested; shutting down")
+    stop_shell()
+    @env.exit(0)
+  }
   if (flags & 1) != 0 || take_hotkey_toggle() {
     voice_toggle(model)
   }

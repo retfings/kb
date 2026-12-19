@@ -27,6 +27,15 @@ static UINT g_taskbar_created = 0;
 static int g_pending_toggle = 0;
 static int g_pending_stop = 0;
 static int g_pending_pause = 0;
+static int g_pending_exit = 0;
+
+typedef void (*kb_tray_timer_trampoline_t)(void *closure);
+typedef struct KbTrayPollTimer {
+  void *closure;
+  kb_tray_timer_trampoline_t trampoline;
+} KbTrayPollTimer;
+static KbTrayPollTimer *g_poll_timer = NULL;
+#define KB_TRAY_POLL_TIMER_ID 2
 static DWORD g_last_esc_tick = 0;
 static volatile int g_user_input_flag = 0;
 static HHOOK g_mouse_hook = NULL;
@@ -190,11 +199,20 @@ static WNDPROC g_main_orig_proc = NULL;
 static int g_exit_requested = 0;
 
 static LRESULT CALLBACK kb_main_subclass_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-  if (msg == WM_CLOSE && !g_exit_requested && g_tray_added) {
-    /* Close button hides kb to the notification area; Exit in the tray menu really exits.
-       When the tray icon is disabled there is no way to restore, so close normally. */
-    ShowWindow(hwnd, SW_HIDE);
-    return 0;
+  if (msg == WM_CLOSE) {
+    if (g_exit_requested) {
+      /* Exit from the tray menu: really destroy the main window (MoUI turns
+         WM_CLOSE into an exit request; forwarding would let the original
+         window proc consume it without destroying the window). */
+      DestroyWindow(hwnd);
+      return 0;
+    }
+    if (g_tray_added) {
+      /* Close button hides kb to the notification area; Exit in the tray menu really exits.
+         When the tray icon is disabled there is no way to restore, so close normally. */
+      ShowWindow(hwnd, SW_HIDE);
+      return 0;
+    }
   }
   if (msg == WM_DESTROY && g_main_hwnd == hwnd) {
     g_main_hwnd = NULL;
@@ -214,7 +232,10 @@ static void kb_try_hook_main(void) {
     return;
   }
   g_main_hwnd = h;
-  g_main_orig_proc = (WNDPROC)SetWindowLongPtrW(h, GWLP_WNDPROC, (LONG_PTR)kb_main_subclass_proc);
+  WNDPROC prev = (WNDPROC)SetWindowLongPtrW(h, GWLP_WNDPROC, (LONG_PTR)kb_main_subclass_proc);
+  if (prev != (WNDPROC)kb_main_subclass_proc) {
+    g_main_orig_proc = prev;
+  }
 }
 
 static void kb_show_main_window(void) {
@@ -236,6 +257,16 @@ static void kb_show_main_window(void) {
 
 static LRESULT CALLBACK kb_tray_proc2(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   if (msg == WM_TIMER) {
+    if (wp == KB_TRAY_POLL_TIMER_ID) {
+      /* Poll ticks run on the UI thread that owns the tray host window (created
+         from start_shell on the main thread); never create Win32 windows such
+         as the overlay from a timer-queue worker thread. */
+      if (g_poll_timer != NULL && g_poll_timer->trampoline != NULL &&
+          g_poll_timer->closure != NULL) {
+        g_poll_timer->trampoline(g_poll_timer->closure);
+      }
+      return 0;
+    }
     kb_try_hook_main();
     return 0;
   }
@@ -286,14 +317,12 @@ static LRESULT CALLBACK kb_tray_proc2(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
       } else if (cmd == 5) {
         g_pending_stop = 1;
       } else if (cmd == 2) {
+        /* Ask the MoonBit poll loop (kb_tray_poll_events bit 16) to run
+           stop_shell() and exit cleanly. Do not rely on WM_CLOSE here: MoUI's
+           window proc consumes WM_CLOSE as a close request and can leave the
+           message loop / companion overlay alive. */
         g_exit_requested = 1;
-        kb_try_hook_main();
-        HWND main_hwnd = g_main_hwnd != NULL ? g_main_hwnd : FindWindowW(NULL, g_main_title);
-        if (main_hwnd != NULL) {
-          PostMessageW(main_hwnd, WM_CLOSE, 0, 0);
-        } else {
-          PostQuitMessage(0);
-        }
+        g_pending_exit = 1;
       }
       return 0;
     }
@@ -356,6 +385,10 @@ MOONBIT_FFI_EXPORT int32_t kb_tray_poll_events(void) {
   if (g_pending_pause) {
     g_pending_pause = 0;
     flags |= 4;
+  }
+  if (g_pending_exit) {
+    g_pending_exit = 0;
+    flags |= 16;
   }
   if (g_user_input_flag) {
     g_user_input_flag = 0;
@@ -446,6 +479,7 @@ MOONBIT_FFI_EXPORT int32_t kb_tray_update(moonbit_bytes_t icon_path_b, moonbit_b
 }
 
 MOONBIT_FFI_EXPORT int32_t kb_tray_hide(void) {
+  kb_tray_ensure_window();
   if (g_tray_hwnd != NULL && g_tray_added) {
     Shell_NotifyIconW(NIM_DELETE, &g_nid);
     g_tray_added = 0;
@@ -453,11 +487,58 @@ MOONBIT_FFI_EXPORT int32_t kb_tray_hide(void) {
   return 0;
 }
 
+MOONBIT_FFI_EXPORT void *kb_tray_poll_timer_start(
+  kb_tray_timer_trampoline_t trampoline,
+  double interval_ms,
+  void *closure
+) {
+  if (trampoline == NULL || closure == NULL || interval_ms <= 0.0) return NULL;
+  kb_tray_ensure_window();
+  if (g_tray_hwnd == NULL) return NULL;
+  if (g_poll_timer != NULL) {
+    KillTimer(g_tray_hwnd, KB_TRAY_POLL_TIMER_ID);
+    if (g_poll_timer->closure != NULL) moonbit_decref(g_poll_timer->closure);
+    free(g_poll_timer);
+    g_poll_timer = NULL;
+  }
+  KbTrayPollTimer *timer = (KbTrayPollTimer *)malloc(sizeof(KbTrayPollTimer));
+  if (timer == NULL) return NULL;
+  timer->trampoline = trampoline;
+  timer->closure = closure;
+  moonbit_incref(closure);
+  DWORD period_ms = (DWORD)(interval_ms + 0.5);
+  if (period_ms == 0) period_ms = 1;
+  if (SetTimer(g_tray_hwnd, KB_TRAY_POLL_TIMER_ID, period_ms, NULL) == 0) {
+    moonbit_decref(closure);
+    free(timer);
+    return NULL;
+  }
+  g_poll_timer = timer;
+  return (void *)timer;
+}
+
+MOONBIT_FFI_EXPORT void kb_tray_poll_timer_cancel(void *handle) {
+  if (handle == NULL) return;
+  KbTrayPollTimer *timer = (KbTrayPollTimer *)handle;
+  if (g_tray_hwnd != NULL) {
+    KillTimer(g_tray_hwnd, KB_TRAY_POLL_TIMER_ID);
+  }
+  if (g_poll_timer == timer) g_poll_timer = NULL;
+  if (timer->closure != NULL) moonbit_decref(timer->closure);
+  free(timer);
+}
+
 MOONBIT_FFI_EXPORT int32_t kb_tray_shutdown(void) {
   g_exit_requested = 0;
   g_main_hwnd = NULL;
   g_main_orig_proc = NULL;
   kb_uninstall_input_watch();
+  if (g_poll_timer != NULL) {
+    if (g_tray_hwnd != NULL) KillTimer(g_tray_hwnd, KB_TRAY_POLL_TIMER_ID);
+    if (g_poll_timer->closure != NULL) moonbit_decref(g_poll_timer->closure);
+    free(g_poll_timer);
+    g_poll_timer = NULL;
+  }
   if (g_tray_hwnd != NULL) {
     KillTimer(g_tray_hwnd, 1);
     if (g_tray_added) {
@@ -586,6 +667,21 @@ MOONBIT_FFI_EXPORT int32_t kb_tray_hide(void) {
 
 MOONBIT_FFI_EXPORT int32_t kb_tray_shutdown(void) {
   return 0;
+}
+
+extern void *kb_ui_timer_start(void *trampoline, double interval_ms, void *closure);
+extern void kb_ui_timer_cancel(void *handle);
+
+MOONBIT_FFI_EXPORT void *kb_tray_poll_timer_start(
+  void *trampoline,
+  double interval_ms,
+  void *closure
+) {
+  return kb_ui_timer_start(trampoline, interval_ms, closure);
+}
+
+MOONBIT_FFI_EXPORT void kb_tray_poll_timer_cancel(void *handle) {
+  kb_ui_timer_cancel(handle);
 }
 
 MOONBIT_FFI_EXPORT int32_t kb_tray_poll_events(void) {

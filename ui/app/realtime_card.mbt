@@ -73,7 +73,7 @@ fn realtime_card(model : Model) -> @moui.View[Msg] {
   let children : Array[@moui.View[Msg]] = [
     left_title("Realtime voice & computer use (Skydive-style)"),
     left_caption(
-      "Press Talk or Ctrl+Shift+Space and speak, or type below. kb streams Idle → Listening → Thinking → Working → Done, accepts mid-task steering, pauses when you move the mouse or type outside kb (user takeover), and stops on Esc×2. Voice capture/ASR is local (Windows SAPI zh-CN). Realtime planning auto-selects a model whose API key is present (deepseek / qwen / openai / gemini / realtime providers), falls back to fake:demo without keys, and captures the screen for planning while input stays dry-run unless Live control is on. Edit Model and click Apply model to switch provider:model.",
+      "Press Talk or Ctrl+Shift+Space and speak, or type below. kb streams Idle → Listening → Thinking → Working → Done, accepts mid-task steering, pauses when you move the mouse or type outside kb (user takeover), and stops on Esc×2. Voice capture/ASR is local (Windows SAPI zh-CN). Realtime planning auto-selects a model whose API key is present (deepseek / qwen / doubao / zhipu / moonshot / openai / gemini / realtime vendors), falls back to fake:demo without keys, and captures the screen for planning while input stays dry-run unless Live control is on. Edit Model and click Apply model to switch provider:model.",
       800.0, true,
     ),
     @views.wrap(

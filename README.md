@@ -151,7 +151,7 @@
 - `ui/moon.mod` 新增：`justjavac/global_hotkey@0.1.6`、`moonbit-community/proton_auto_launch@0.12.0`、`justjavac/windows_subsystem@0.1.6`、`justjavac/clipboard@0.1.7`（Copy diagnostics）
 - Root `src/moon.pkg` 新增官方 `moonbitlang/async/websocket` 与 `moonbitlang/core/encoding/utf8`，实现 Gemini Live / OpenAI Realtime / Qwen Realtime 三个 WebSocket adapter（`src/realtime_provider.mbt`）
 - `ui/app/native_tray.c` 删除自写的 `RegisterHotKey` 热键注册与 HKCU Run 注册表读写代码（改由库负责；托盘、钩子、Overlay 等无替代部分继续保留自定义 FFI）
-- 实机验证：热键触发进入 Listening；勾选/取消自启分别写入/删除 `HKCU\...\Run` 的 `kb` 值（带引号 exe 路径）；`kb-ui.exe` PE subsystem 为 GUI(2)，启动无控制台窗口；`moon test` 31/31、UI 测试 3/3 通过；`scripts/realtime_smoke.py` 三个实时协议 + 图片输入全部通过本地 mock 验证
+- 实机验证：热键触发进入 Listening；勾选/取消自启分别写入/删除 `HKCU\...\Run` 的 `kb` 值（带引号 exe 路径）；`kb-ui.exe` PE subsystem 为 GUI(2)，启动无控制台窗口；`moon test` 32/32、UI 测试 4/4 通过；`scripts/realtime_smoke.py` 实时协议 + 图片输入全部通过本地 mock 验证
 
 ### 实时流模型调研（国内外免费/商用，2026-12）
 
@@ -184,14 +184,14 @@
 ### 代码瘦身（50% 目标）说明
 
 - 本轮先完成架构拆分与抽象：Provider 注册表/适配器拆分、Realtime 协议独立成文件、agent 日志/重试/诊断与 UI 模型切换/错误面板；清理了旧 DeepSeek-only 封锁逻辑、`native_tray.c` 自写热键与注册表代码、重复的 provider payload/stream 分支。
-- **诚实说明**：在“功能不变 + 新增多 provider/实时流/诊断/日志”同时，一次性把全仓库代码量砍掉 50% 不能安全完成；当前新增的 provider 注册表、实时 adapter 和诊断 UI 反而增加了实现代码。已把可安全删除的重复/死代码清掉，并保留 29+3 测试通过。
+- **诚实说明**：在“功能不变 + 新增多 provider/实时流/诊断/日志”同时，一次性把全仓库代码量砍掉 50% 不能安全完成；当前新增的 provider 注册表、实时 adapter 和诊断 UI 反而增加了实现代码。已把可安全删除的重复/死代码清掉，并保留全部测试通过。
 - **2026-12 按 skills 重构**（`moonbit-refactoring` / `moonbit-agent-guide`，两轮）：
   - 大文件按职责拆分（文件在 MoonBit 中只是组织单位，同包零语义变化）：`ui/app/app.mbt` 2441 行 → `ffi / state / settings / model / runtime / logo_canvas / views / realtime_card / app` 9 个文件（均 ≤ 607 行）；`cmd/agent/main.mbt` 1573 行 → `main / protocol / agent / executor / quick / planner` 6 个文件；`cmd/main/main.mbt` 647 行 → `main / cli_args / cmd_doctor / cmd_run / cmd_tools` 5 个文件；`providers.mbt` 1066 行 → `provider_types / provider_util / chat_provider / provider_ping / image_frame`；`commands.mbt` 1054 行 → `command / command_parse / command_geometry / line_parser`；`instant.mbt` 1002 行 → `instant_types / instant_text / instant_match / instant_plan`；`gate.mbt` 735 行 → `gate / gate_rules`；`brain.mbt` 拆出 `tasks.mbt`，计时 JSON helpers 移入 `telemetry.mbt`。
   - 收缩 `retfings/kb` 公共 API：166 个公开符号 / 663 行 `pkg.generated.mbti` → 111 个符号 / 445 行，只保留 `cmd/main`、`cmd/agent` 真正使用的导出；删除 13 个无调用者的内部 helper。
   - 共享引擎 helper 去重：`cmd/agent` 与 `brain` 共用 `join_recent_semicolon`、`make_turn_frame`、`make_turn_messages`、`provider_error_from_message`、`is_transient_error`（不再各写一份截图/上下文构建与瞬时错误判定）；agent 复用 `@kb.now_s()`；planner 用 `TurnFlags` + `dispatch_parsed` 合并流式与 flush 两段重复的命令分发；CLI 用 `finish_run` / `join_words` 合并重复收尾与拼词；UI 用 `key_status` / `any_env` / `provider_vendor` / `persist_tray` / `send_confirm` / `drain_proc_lines` 去重；realtime adapter 用 `rt_send` / `rt_emit` 统一发送与首 token 计时。
   - Provider 统一：vendor 能力改为注册表字段 `ProviderPreset.disable_thinking`（`chat_payload` / `provider_ping` 不再直接判断 `vendor == "deepseek"`）；Chat 流式错误文案改用 `p.name`；移除 `deepseek_ping` 别名（统一走 `provider_ping`）与 `blip_delay` 中的 DeepSeek 专用字符串判断；共享 `chat_headers`。
   - C FFI 去重：`ui/app/native_*.c` 与 `src/cmd/agent/native_agent.c` 重复的 UTF-8/宽字符/路径/文件探测工具（`kb_bytes_from_utf8`、`kb_widen`、`kb_file_exists_w`、`kb_exe_dir_w`、`kb_utf8_bytes_from_wide`）合并到根目录 `native_common.h`。
-  - 规模与验证：按 skills 重构两轮净减约 251 行（15918 → 15667）；随后接入 8 家实时模型（新增 `realtime_openai_live.mbt` / `realtime_doubao.mbt` / `realtime_baidu.mbt`、注册表 preset/能力目录、UI/CLI 与测试）后非测试 MoonBit/C 代码为 16496 行（较重构前基线 +578），公开 API 112 个符号 / 451 行 `pkg.generated.mbti`（仍低于原始 166 符号 / 663 行）；`moon fmt`、`moon check`（0 errors，warnings 152 → 149）、`moon test` 32/32、`moon build --target native` / `--release`、UI `moon test app --target native` 3/3、`agent_smoke.py` 与扩展后的 `realtime_smoke.py`（10 条实时协议路径）全部通过；新增 `tasks_wbtest.mbt` 覆盖 `TaskStore` 与 `join_recent_semicolon`，`providers_wbtest.mbt` 覆盖 8 家实时产品 preset/协议映射/能力目录。
+  - 规模与验证：按 skills 重构两轮净减约 251 行（15918 → 15667）；随后接入 8 家实时模型（新增 `realtime_openai_live.mbt` / `realtime_doubao.mbt` / `realtime_baidu.mbt`、注册表 preset/能力目录、UI/CLI 与测试）后非测试 MoonBit/C 代码为 16496 行（较重构前基线 +578），公开 API 112 个符号 / 451 行 `pkg.generated.mbti`（仍低于原始 166 符号 / 663 行）；`moon fmt`、`moon check`（0 errors，warnings 152 → 149）、`moon test` 32/32、`moon build --target native` / `--release`、UI `moon test app --target native` 4/4、`agent_smoke.py` 与扩展后的 `realtime_smoke.py`（10 条实时协议路径）全部通过；新增 `tasks_wbtest.mbt` 覆盖 `TaskStore` 与 `join_recent_semicolon`，`providers_wbtest.mbt` 覆盖 8 家实时产品 preset/协议映射/能力目录。
 - 下一阶段瘦身路线（目标累计 -50%）：① 继续把超长函数（`run_task` 约 600 行、`instant_match` 465 行、`parse_line` 约 370 行、`run_planner` 约 300 行）拆为更小的内部步骤/状态 struct；② 把 UI `realtime_card` / `view` 的大段字符串与卡片布局进一步抽成可复用 helper；③ 把 `providers_registry.mbt` 里剩余的 DeepSeek legacy key/base_url 兼容判断改为能力字段；④ 逐步清理 144 条既有 warning（多为 `.substring`/`Map::new()` 等 deprecated 写法）以支持 `moon check --deny-warn`。需要分阶段跑回归测试，避免为了行数牺牲稳定性。
 
 ### 下一步实现方式（按优先级）
@@ -240,7 +240,7 @@ sh ui/scripts/run_linux.sh
 ```powershell
 # 在 PowerShell 中
 $env:DEEPSEEK_API_KEY = "..."
-moon test                      # 31 个测试
+moon test                      # 32 个测试
 moon build --release           # 产物：_build/native/release/build/cmd/main/main.exe
 moon run src/cmd/main -- version
 ```
@@ -451,7 +451,7 @@ moon test
 
 当前 32 个测试覆盖：命令解析/拒绝/围栏/norm1000、StreamGuard、即时命令与 URL 规则、风险词与安全门（含删除/关闭/发送组合键、多语言风险词、确认关闭后仍确认关闭快捷键、held 状态）、provider 注册表与多厂商校验（含 8 家实时产品 preset/协议映射/能力目录）、decider 本地限定、base64/base URL/脱敏、DeepSeek 请求体（网格、thinking disabled、图片 data URL、max_tokens）、fake 脚本多轮与 BOM、Windows VK 映射，blip 重试提示，`TaskStore` 与 `join_recent_semicolon` 辅助测试，以及 4 个异步 brain 集成测试（demo 全流程与 JSONL、危险输入拒绝后继续、`asked` 提前结束、确认判定与 `max_turns`）。
 
-UI 另有 3 个测试（`cd ui && moon test app --target native`：C runner 真调用 kb CLI 跑通 fake:demo、Model 更新、实时事件/确认状态机）。
+UI 另有 4 个测试（`cd ui && moon test app --target native`：C runner 真调用 kb CLI 跑通 fake:demo、Model 更新、旧版 dry-run 跟随配置的 provider、实时事件/确认状态机）。
 
 实时层/多 provider 冒烟测试（不联网、dry-run；realtime 使用本地 mock WebSocket 服务器）：
 
@@ -468,6 +468,59 @@ python scripts\auto_iterate.py
 - `auto_iterate.py` 读取 `%LOCALAPPDATA%\kb\logs\agent-*.jsonl` 与 `runs/*.jsonl`，生成 `runs/iteration_report.md`
 
 真实 DeepSeek 路径已通过 `doctor --ping` 与一次流式 `run`（`say` + `done`）人工验证；测试套件本身不访问网络、不花费额度。`--capture` 已在本机 Windows 上验证真实抓屏 -> 缩放 -> JPEG（`fake:demo`，不向模型发送）；`--live --yes-live` 用仅含 `done` 的脚本验证了 live 模式与拒绝未确认的启动，没有在自动化测试中注入真实鼠标键盘以免干扰桌面。
+
+## E2E / RSI 基准测试（离线、可重复）
+
+`scripts/e2e_benchmark.py` 是仓库的端到端基准与 **RSI（Recursive Self-Improvement，递归自我改进）** 驱动：真实启动并点击 `kb-ui.exe`，同时汇总单元/冒烟/契约测试，输出分数、JSON/Markdown 报告和每一步的截图证据。**全程离线、不调用付费模型**（UI 先切到 `fake:demo` 再发消息；CLI 只用 `--provider fake:demo`），运行前会停止现有 `kb-ui/kb-agent/kb-voice` 并备份/恢复 `%LOCALAPPDATA%\kb\ui-settings.txt`。
+
+```powershell
+python scripts\e2e_benchmark.py                  # 全量：CLI 40 分 + UI E2E 60 分（Windows），约 52s
+python scripts\e2e_benchmark.py --suite ui       # 只跑 Windows UI E2E（RSI 快速循环），约 36s
+python scripts\e2e_benchmark.py --suite cli      # 只跑离线 CLI/契约组（非 Windows 自动跳过 UI 组）
+python scripts\e2e_benchmark.py --ui-exe path\to\kb-ui.exe --kb-exe path\to\kb.exe
+```
+
+产物（`runs/` 已在 `.gitignore` 中）：
+
+- `runs/e2e-benchmark/latest.md` / `latest.json`：最新报告（检查项、权重、详情、失败项修复提示、截图路径）
+- `runs/e2e-benchmark/<UTC>/shots/*.png`：每一步真实窗口截图（启动、切 fake:demo、问候回复、状态卡、dry-run 输出、错误面板、非空闲启动）
+- `runs/e2e-benchmark/history.jsonl`：每次运行追加一行分数/提交/失败项，用于观察 RSI 曲线；退出码仅在 100 分时为 0
+
+检查项（满分 100）：
+
+| 组 | 检查 | 分值 | 内容 |
+|---|---|---|---|
+| CLI | `cli_unit_tests` / `ui_unit_tests` | 8 + 8 | 根 `moon test`（32/32）、`cd ui && moon test app --target native`（4/4） |
+| CLI | `agent_smoke` / `realtime_smoke` | 8 + 8 | `agent_smoke.py`；`realtime_smoke.py` 10 条实时协议路径 |
+| CLI | `cli_offline_contract` | 8 | `kb version`=0.4.0、`kb run --provider fake:demo` 输出 `result: done`、`kb instant "scroll down 2"` |
+| UI | `ui_launch_idle` | 5 | 干净 idle 启动响应、Overlay 隐藏、托盘子窗与主窗口同线程、agent `ready`+`config` 握手 |
+| UI | `ui_model_switch_fake` | 8 | Model 输入框改成 `fake:demo` → Apply model → agent 日志 `config ok provider=fake:demo` |
+| UI | `ui_greeting_roundtrip` | 8 | 输入「你好」→ Send → 日志 `text/transcript/say/done`、`state=done` 持久化、Overlay 可见/响应且与主窗口同线程 |
+| UI | `ui_state_use` | 8 | 状态卡片 Use：Paused → Done → Idle 写回设置，Overlay 显示/隐藏，不卡死 |
+| UI | `ui_run_dryrun` | 8 | 滚到底 → Clear output → Run dry-run：`state=done` + 输出区渲染变化（exit 0）+ 进程响应 |
+| UI | `ui_error_diagnostics` | 8 | 非法 provider → agent `config ok=false unknown provider` → Error/诊断面板 → Copy diagnostics 剪贴板校验 → Dismiss |
+| UI | `ui_close_tray_exit` | 8 | `WM_CLOSE` 仅隐藏到托盘；托盘右键 Exit 后 `kb-ui/kb-agent/kb-voice` 全部退出 |
+| UI | `ui_nonidle_startup` | 7 | 预置 `state=working` 启动：主窗口与 Overlay 均响应且同线程（防止 timer 线程建窗死锁回归） |
+
+### RSI 闭环
+
+每轮按 5 步推进，目标是在不破坏已有检查的前提下提高分数并固化回归：
+
+1. **Observe（运行基准）**：`python scripts\e2e_benchmark.py`（或 `--suite ui` 快速定位），看分数与失败 id。
+2. **Diagnose（读证据）**：打开 `runs/e2e-benchmark/latest.md`、`report.json` 的 `hint` 和 `shots/*.png`；需要日志聚类时跑 `python scripts\auto_iterate.py`。
+3. **Improve（修根因）**：修产品代码而不是弱化检查；同步在根 `moon test` 或 `ui/app/app_wbtest.mbt` 增加回归测试。
+4. **Verify（重建验证）**：`moon fmt` / `moon check` / `moon test` / `moon build --release`、UI `moon check/test/build --release windows_skia`、`agent_smoke.py`、`realtime_smoke.py`，再跑全量基准确认回到 100 分并记录在 `history.jsonl`。
+5. **Record & ship（记录与交付）**：更新 README/ui README 的测试数与基准结果；涉及交付时重建 MSI、`check-msi.ps1`、静默重装并用安装版 `kb-ui.exe` 重跑基准，然后提交推送。
+
+本项目用该闭环实际发现并修复的问题：
+
+- **托盘右键 Exit 不退出 / 卡死**：MoUI 的窗口过程把 `WM_CLOSE` 当作 CloseRequested 返回 0，托盘子类化又会隐藏窗口；Exit 改为 `g_pending_exit` + `kb_tray_poll_events()` bit 16 → `stop_shell(); @env.exit(0)`，并防止 `kb_try_hook_main` 重复子类化导致递归挂死。
+- **持久化非空闲状态启动 "not responding"**：轮询定时器原用 `CreateTimerQueueTimer`，在 timer-queue 工作线程里创建 Overlay 窗口；改为托盘宿主窗口主线程 `SetTimer`（`kb_tray_poll_timer_start` / `kb_tray_poll_timer_cancel`），`kb_tray_hide` 也确保托盘宿主在主线程创建。
+- **`ui-settings.txt` CRLF 回退**：`load_ui_settings` 对每行 key/value 做 trim，避免 Windows CRLF 导致状态静默回到 Idle。
+- **旧文案与硬编码 provider**：更新顶部副标题、Provider registry badge、欢迎输出、实时卡片说明；旧版 Run dry-run 取消 Offline demo 后改为跟随当前 Model 配置的 `vendor:model`（不再硬编码 DeepSeek），并加 UI 回归测试。
+- 当前一轮结果：**全量 13/13 检查通过，100.0 / 100，约 52s**；`history.jsonl` 记录了基准自身 smoke 输出解析从 84 → 100 的修复轨迹。安装版重装后再次跑全量同样 13/13。
+
+配套的人工探查脚本 `scripts/ui_probe.ps1`（DPI-aware Win32 点击/输入/滚动/截图）与项目 skill `.opencode/skills/kb-e2e-rsi/SKILL.md`（完整流程、坐标锚点、已知坑与 RSI 步骤）一并提供。
 
 ## Windows 安装包（MSI）
 
