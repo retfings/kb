@@ -1,0 +1,14 @@
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/async/socket",
+  "moonbitlang/async/http",
+  "moonbitlang/async/websocket",
+}
+
+import {
+  "moonbitlang/async",
+} for "wbtest"
+
+supported_targets = "+native"
+
+pkgtype(kind: "executable")
