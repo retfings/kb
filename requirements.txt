@@ -1,0 +1,6 @@
+websocket-client
+PyAudio
+mss
+Pillow
+pyautogui
+pyperclip
