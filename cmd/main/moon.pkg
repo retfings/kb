@@ -1,0 +1,11 @@
+import {
+  "moonbitlang/core/async/websocket",
+  "moonbitlang/core/async/http",
+  "moonbitlang/core/env",
+}
+
+options(
+  "allow-experimental-packages": true,
+)
+
+pkgtype(kind: "executable")
